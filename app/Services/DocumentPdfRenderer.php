@@ -20,13 +20,26 @@ class DocumentPdfRenderer
         $profilePath = $workingDirectory.DIRECTORY_SEPARATOR.'browser-profile';
 
         try {
-            $view = match ($record['form_type_code'] ?? 'CC-ITED-06') {
-                'CC-ITED-01' => 'portal.website-document-pdf',
-                'CC-ITED-02' => 'portal.website-contact-change-document-pdf',
-                'CC-ITED-04' => 'portal.website-storage-document-pdf',
-                'CC-ITED-05' => 'portal.emeeting-document-pdf',
-                default => 'portal.document-pdf',
-            };
+            $formTypeCode = (string) ($record['form_type_code'] ?? 'CC-ITED-06');
+            if ($formTypeCode === 'CC-CN-02') {
+                $view = 'portal.network-account-document-pdf';
+            } elseif ($formTypeCode === 'CC-CN-03') {
+                $view = 'portal.network-group-mail-document-pdf';
+            } elseif ($formTypeCode === 'CC-CN-04') {
+                $view = 'portal.network-group-mail-change-document-pdf';
+            } elseif (in_array($formTypeCode, ['CC-CN-05', 'CC-CN-06'], true)) {
+                $view = 'portal.network-device-ip-document-pdf';
+            } elseif (str_starts_with($formTypeCode, 'CC-CN-')) {
+                $view = 'portal.network-document-pdf';
+            } else {
+                $view = match ($formTypeCode) {
+                    'CC-ITED-01' => 'portal.website-document-pdf',
+                    'CC-ITED-02' => 'portal.website-contact-change-document-pdf',
+                    'CC-ITED-04' => 'portal.website-storage-document-pdf',
+                    'CC-ITED-05' => 'portal.emeeting-document-pdf',
+                    default => 'portal.document-pdf',
+                };
+            }
             File::put($htmlPath, view($view, compact('record'))->render());
 
             $command = [

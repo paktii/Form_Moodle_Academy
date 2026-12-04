@@ -8,7 +8,18 @@ $description = match ($role) {
     default => 'ติดตามขั้นตอนและประวัติการส่งเอกสารของคำร้องขอรับบริการทั้งหมดของคุณ',
 };
 $detailRoute = $isUser ? 'requests.show' : ($role === 'officer' ? 'officer.show' : 'approver.show');
-$filterFormTypeCodes = collect($formTypeCodes ?? ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05', 'CC-ITED-06']);
+$filterFormTypeCodes = collect($formTypeCodes ?? [
+    'CC-ITED-01',
+    'CC-ITED-02',
+    'CC-ITED-04',
+    'CC-ITED-05',
+    'CC-ITED-06',
+    'CC-CN-02',
+    'CC-CN-03',
+    'CC-CN-04',
+    'CC-CN-05',
+    'CC-CN-06',
+]);
 $completedRequests = $isUser ? $records->filter(fn ($record) => $record['status'] === 'COMPLETED' && filled($record['completion_notification_id'] ?? null)) : collect();
 $pendingOfficerReviews = $role === 'officer' ? $records->where('status', 'UNDER_OFFICER_REVIEW')->count() : 0;
 $pendingApprovals = $role === 'approver' ? $records->where('status', 'PENDING_APPROVAL')->count() : 0;
@@ -149,19 +160,24 @@ default => $statuses,
                 </thead>
                 <tbody>
                     @foreach($records as $record)
-                    @php($targetUnit = collect([$record['unit'] ?? null, $record['subunit'] ?? null])->filter(fn ($value) => filled($value))->implode(', '))
-                    @php($hasCourseIdAction = $role === 'officer' && $record['status'] === 'COURSE_ID_RECORDED')
-                    @php($usesFullWidthMobileAction = in_array($role, ['officer', 'approver'], true))
-                    <tr data-request-row data-status="{{ $record['status'] }}" data-form-type="{{ $record['form_type_code'] ?? 'CC-ITED-06' }}" data-date="{{ $record['submitted_at'] }}" data-completion-notification="{{ $isUser && $record['status'] === 'COMPLETED' ? ($record['completion_notification_id'] ?? '') : '' }}" data-missing-roster="{{ ($record['requires_student_roster'] ?? false) && ! ($record['has_student_roster'] ?? false) ? 'true' : 'false' }}" data-roster-update="{{ ($record['student_roster_needs_officer_attention'] ?? false) ? 'true' : 'false' }}" data-search-content="{{ $record['number'] }} {{ $record['project_name'] }} {{ $record['form_type_code'] ?? '' }} {{ $targetUnit }} {{ $record['proposer'] ?? '' }}">
+                    @php
+                        $targetUnit = collect([$record['unit'] ?? null, $record['subunit'] ?? null])->filter(fn ($value) => filled($value))->implode(', ');
+                        $hasCourseIdAction = $role === 'officer' && $record['status'] === 'COURSE_ID_RECORDED';
+                        $usesFullWidthMobileAction = in_array($role, ['officer', 'approver'], true);
+                        $displayTitle = ($isUser || $role === 'officer') && ($record['form_type_code'] ?? null) === 'CC-CN-06' && ($record['item_mode'] ?? null) === 'BATCH'
+                            ? 'ขอ IP Address สำหรับเครื่องแม่ข่ายหลายรายการ'
+                            : $record['project_name'];
+                    @endphp
+                    <tr data-request-row data-status="{{ $record['status'] }}" data-form-type="{{ $record['form_type_code'] ?? 'CC-ITED-06' }}" data-date="{{ $record['submitted_at'] }}" data-completion-notification="{{ $isUser && $record['status'] === 'COMPLETED' ? ($record['completion_notification_id'] ?? '') : '' }}" data-missing-roster="{{ ($record['requires_student_roster'] ?? false) && ! ($record['has_student_roster'] ?? false) ? 'true' : 'false' }}" data-roster-update="{{ ($record['student_roster_needs_officer_attention'] ?? false) ? 'true' : 'false' }}" data-search-content="{{ $record['number'] }} {{ $displayTitle }} {{ $record['form_type_code'] ?? '' }} {{ $targetUnit }} {{ $record['proposer'] ?? '' }}">
                         @if($isUser)
                         <td class="date-cell request-card__date">{{ \Carbon\Carbon::parse($record['submitted_at'])->locale('th')->translatedFormat('d M').' '.(\Carbon\Carbon::parse($record['submitted_at'])->year + 543) }}</td>
-                        <td class="course-cell request-card__title"><span title="{{ $record['project_name'] }} ({{ $record['form_type_code'] ?? 'CC-ITED-06' }})">{{ $record['project_name'] }} ({{ $record['form_type_code'] ?? 'CC-ITED-06' }})</span><small>เลขที่คำร้อง: {{ $record['number'] }}</small></td>
+                        <td class="course-cell request-card__title"><span title="{{ $displayTitle }} ({{ $record['form_type_code'] ?? 'CC-ITED-06' }})">{{ $displayTitle }} ({{ $record['form_type_code'] ?? 'CC-ITED-06' }})</span><small>เลขที่คำร้อง: {{ $record['number'] }}</small></td>
                         <td class="request-card__unit"><span class="request-card__unit-text" title="{{ $targetUnit }}">{{ $targetUnit }}</span></td>
                         <td class="request-card__status"><x-status-badge :status="$record['status']" /></td>
                         @else
                         <td class="request-table__number request-card__number">{{ $record['number'] }}</td>
                         @if($role === 'officer')<td class="request-form-type request-card__form-type">{{ $record['form_type_code'] ?? 'CC-ITED-06' }}</td>@endif
-                        <td class="course-cell request-card__title"><span title="{{ $record['project_name'] }}">@if($role === 'officer' && ($record['form_type_code'] ?? '') === 'CC-ITED-05' && str_contains($record['project_name'], 'SWU e-Meeting')){{ trim(\Illuminate\Support\Str::beforeLast($record['project_name'], 'SWU e-Meeting')) }}<br>SWU e-Meeting @else{{ $record['project_name'] }}@endif</span>@if($role === 'officer')<small class="request-card__mobile-form-type">{{ $record['form_type_code'] ?? 'CC-ITED-06' }}</small>@endif</td>
+                        <td class="course-cell request-card__title"><span title="{{ $displayTitle }}">@if($role === 'officer' && ($record['form_type_code'] ?? '') === 'CC-ITED-05' && str_contains($record['project_name'], 'SWU e-Meeting')){{ trim(\Illuminate\Support\Str::beforeLast($record['project_name'], 'SWU e-Meeting')) }}<br>SWU e-Meeting @else{{ $displayTitle }}@endif</span>@if($role === 'officer')<small class="request-card__mobile-form-type">{{ $record['form_type_code'] ?? 'CC-ITED-06' }}</small>@endif</td>
                         <td @class([
                             'requester-cell',
                             'request-card__requester',

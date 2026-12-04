@@ -153,6 +153,98 @@
         overflow: hidden;
     }
 
+    .admin-form-group {
+        margin: 0;
+        border-bottom: 1px solid #e4e7ec;
+        background: #fff;
+    }
+
+    .admin-form-group:last-child {
+        border-bottom: 0;
+    }
+
+    .admin-form-group__title {
+        margin: 0;
+    }
+
+    .admin-form-group__toggle {
+        display: flex;
+        width: 100%;
+        min-height: 58px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        border: 0;
+        padding: 14px 24px;
+        background: #f8fafc;
+        color: #667085;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: 1.4;
+        text-align: left;
+        cursor: pointer;
+        transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .admin-form-group__toggle:hover {
+        background: #f8fafc;
+        color: #344054;
+    }
+
+    .admin-form-group__toggle:focus-visible {
+        position: relative;
+        outline: 2px solid var(--portal-navy);
+        outline-offset: -2px;
+    }
+
+    .admin-form-group__title-copy {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .admin-form-group__title-copy strong {
+        color: var(--portal-navy);
+        font-weight: 700;
+    }
+
+    .admin-form-group__chevron {
+        width: 9px;
+        height: 9px;
+        flex: none;
+        border-right: 2px solid currentcolor;
+        border-bottom: 2px solid currentcolor;
+        transform: rotate(45deg);
+        transition: transform 600ms cubic-bezier(.4, 0, .2, 1);
+    }
+
+    .admin-form-group.is-expanded > .admin-form-group__title .admin-form-group__toggle {
+        border-bottom: 1px solid #e4e7ec;
+        background: #f8fafc;
+        color: #101828;
+    }
+
+    .admin-form-group.is-expanded .admin-form-group__chevron {
+        transform: rotate(225deg);
+    }
+
+    .admin-form-group__panel {
+        overflow: hidden;
+    }
+
+    .admin-form-group__panel[aria-hidden='true'] {
+        display: none;
+    }
+
+    .admin-form-group[hidden] {
+        display: none;
+    }
+
+    .admin-form-group__cards {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        background: #fff;
+    }
+
     .admin-form-card {
         min-width: 0;
         padding: 20px 24px;
@@ -452,6 +544,12 @@
             padding: 16px;
         }
 
+        .admin-form-group__toggle {
+            min-height: 52px;
+            padding: 12px 16px;
+            font-size: 13px;
+        }
+
         .admin-table td {
             grid-template-columns: minmax(100px, 38%) minmax(0, 1fr);
         }
@@ -490,6 +588,7 @@
         .admin-inline-form .portal-button {
             width: 100%;
         }
+
     }
 
     @media (max-width: 480px) {

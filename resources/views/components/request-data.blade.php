@@ -27,11 +27,89 @@
     $isWebsiteContactChangeRequest = $formTypeCode === 'CC-ITED-02';
     $isWebsiteStorageRequest = $formTypeCode === 'CC-ITED-04';
     $isEmeetingRequest = $formTypeCode === 'CC-ITED-05';
+    $isNetworkRequest = str_starts_with($formTypeCode, 'CC-CN-');
     $websitePeriod = ($record['site_scope_type'] ?? null) === 'DEPARTMENT'
         ? 'ไม่มีกำหนด'
         : $thaiDate($record['service_starts_on'] ?? null).' ถึง '.$thaiDate($record['service_ends_on'] ?? null);
     $platform = $record['platform_label'] ?? $record['platform_code'] ?? '';
-    $groups = $isWebsiteRequest ? [
+    $networkPurposeLabels = ['SWITCH' => 'Switch', 'PRINTER' => 'Printer', 'CCTV' => 'CCTV', 'FINGER_SCANNER' => 'เครื่องสแกนนิ้ว', 'PROJECTOR' => 'Projector', 'UPS' => 'UPS', 'OTHER' => 'อื่น ๆ'];
+    $networkChangeLabels = ['RENAME' => 'เปลี่ยนชื่อ Group mail', 'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail', 'CANCEL' => 'ยกเลิก Group mail'];
+    $showCcCn04AdminInRequestDetails = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true)
+        && $formTypeCode === 'CC-CN-04'
+        && ($record['change_type'] ?? '') === 'CHANGE_ADMIN';
+    $showBatchItemLabels = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true) && ($record['item_mode'] ?? '') === 'BATCH';
+    $useRequesterServerDetails = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true);
+    $networkDetailFields = match ($formTypeCode) {
+        'CC-CN-02' => [
+            ['วัตถุประสงค์', $record['purpose'] ?? '', true, true],
+            ['จำนวนบัญชีผู้ใช้งาน', ($record['account_count'] ?? '').' ราย'],
+            ['ระยะเวลาใช้งาน', $thaiDate($record['service_starts_on'] ?? null).' ถึง '.$thaiDate($record['service_ends_on'] ?? null)],
+        ],
+        'CC-CN-03' => [
+            ['วัตถุประสงค์', $record['purpose'] ?? '', true, true],
+            ['Group mail', ($record['group_mail_local_part'] ?? '').'@g.swu.ac.th', true],
+            ['ชื่อ-นามสกุลผู้ดูแล (Admin) Group mail', $record['new_admin_name'] ?? ''],
+            ['ตำแหน่ง', $record['new_admin_position'] ?? ''],
+            ['E-mail', $record['new_admin_email'] ?? ''],
+            ['โทรศัพท์', $record['new_admin_phone'] ?? ''],
+            ['วันที่เริ่มใช้งาน', $thaiDate($record['service_starts_on'] ?? null)],
+            ['วันที่สิ้นสุด', filled($record['service_ends_on'] ?? null) ? $thaiDate($record['service_ends_on']) : 'ไม่มีกำหนด'],
+        ],
+        'CC-CN-04' => [
+            ['ประเภทการเปลี่ยนแปลง', $networkChangeLabels[$record['change_type'] ?? ''] ?? '', $showCcCn04AdminInRequestDetails || ($record['change_type'] ?? '') === 'RENAME'],
+            ...($showCcCn04AdminInRequestDetails ? [
+                ['ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่', $record['new_admin_name'] ?? ''],
+                ['ตำแหน่ง', $record['new_admin_position'] ?? ''],
+                ['E-mail', $record['new_admin_email'] ?? ''],
+                ['โทรศัพท์', $record['new_admin_phone'] ?? ''],
+            ] : []),
+            ...(($record['change_type'] ?? '') !== 'CHANGE_ADMIN' ? [['Group mail', ($record['current_group_mail'] ?? '').'@g.swu.ac.th']] : []),
+            ...(($record['change_type'] ?? '') === 'RENAME' ? [['Group mail ใหม่', ($record['new_group_mail'] ?? '').'@g.swu.ac.th']] : []),
+            ['วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก', $record['change_purpose'] ?? $record['reason'] ?? '', true, true],
+        ],
+        'CC-CN-05' => [
+            ['รูปแบบรายการ', ($record['item_mode'] ?? '') === 'BATCH' ? 'แนบไฟล์' : 'กรอกฟอร์ม'],
+            ['จำนวนรายการ', ($record['item_mode'] ?? '') === 'BATCH' ? 'หลายรายการ' : '1 รายการ'],
+            ...(($record['item_mode'] ?? '') === 'SINGLE' ? [
+                ['ยี่ห้ออุปกรณ์', $record['device_brand'] ?? ''], ['MAC Address', $record['mac_address'] ?? ''], ['สถานที่ตั้ง', $record['location'] ?? ''],
+            ] : []),
+        ],
+        'CC-CN-06' => [
+            ['วัตถุประสงค์', $record['purpose'] ?? '', true, true],
+            ['รูปแบบรายการ', match (true) {
+                $showBatchItemLabels => 'แนบไฟล์',
+                ($record['item_mode'] ?? '') === 'BATCH' => 'หลายรายการ - แนบไฟล์',
+                $useRequesterServerDetails && ($record['item_mode'] ?? '') === 'SINGLE' => 'กรอกฟอร์ม',
+                default => '1 รายการ',
+            }],
+            ['จำนวนรายการ', $showBatchItemLabels ? 'หลายรายการ' : ($record['item_count'] ?? '')],
+            ...(($record['item_mode'] ?? '') === 'SINGLE' ? [
+                ['ยี่ห้อเครื่องแม่ข่าย', $record['server_brand'] ?? ''], ['MAC Address', $record['mac_address'] ?? ''], ['สถานที่ตั้ง', $record['location'] ?? ''],
+                [$useRequesterServerDetails ? 'ใช้งานอินเทอร์เน็ตโดยไม่ต้อง login I-Pass' : 'ไม่ต้อง login I-Pass', ! empty($record['bypass_ipass_required']) ? 'ต้องการ' : 'ไม่ต้องการ'],
+                ['เหตุผล', $record['bypass_ipass_reason'] ?? '', $useRequesterServerDetails, $useRequesterServerDetails],
+                ['Domain (URL)', $record['domain_url'] ?? ''],
+                [$useRequesterServerDetails ? 'Public IP เพื่อเข้าถึงจากภายนอก' : 'Public IP', ! empty($record['public_ip_required']) ? 'ต้องการ' : 'ไม่ต้องการ'],
+                ['TCP Port', $record['tcp_port'] ?? ''], ['UDP Port', $record['udp_port'] ?? ''],
+            ] : []),
+        ],
+        default => [],
+    };
+    $groups = $isNetworkRequest ? [
+        'ข้อมูลส่วนงานและผู้ประสานงาน' => [
+            ...($showRequesterUnit ? [['ส่วนงานของผู้ยื่น', $record['requester_unit'] ?? '']] : []),
+            ...($splitTargetUnit
+                ? [
+                    ['หน่วยงานหลัก', $record['unit'] ?? ''],
+                    ['หน่วยงานย่อย', $record['subunit'] ?? ''],
+                ]
+                : [['ส่วนงาน/คณะ/สำนัก', $targetUnit]]),
+            ['ชื่อ-นามสกุล', $record['contact_name'] ?? ''],
+            ['ตำแหน่ง', $record['contact_position'] ?? ''],
+            ['E-mail', $record['contact_email'] ?? ''],
+            ['โทรศัพท์', $record['contact_phone'] ?? ''],
+        ],
+        'รายละเอียดคำร้อง' => $networkDetailFields,
+    ] : ($isWebsiteRequest ? [
         'ข้อมูลส่วนงานและเว็บไซต์' => [
             ...($showRequesterUnit ? [['ส่วนงาน/คณะ/สำนักของผู้ยื่น', $record['requester_unit'] ?? '']] : []),
             ...($splitTargetUnit
@@ -127,17 +205,17 @@
             ['หมวดหมู่', $category, true],
             ['คำอธิบายรายวิชาโดยย่อ', $record['description'] ?? '', true],
         ],
-    ])));
+    ]))));
 @endphp
 @foreach($groups as $heading => $fields)
     <section class="detail-section"><h3>{{ $variant === 'summary' && $loop->first ? 'ข้อมูลพื้นฐานเอกสาร' : $heading }}</h3><dl class="detail-grid">
         @foreach($fields as $field)<div class="detail-field {{ ($field[2] ?? false) ? 'detail-field--wide' : '' }}"><dt>{{ $field[0] }}</dt><dd @class(['detail-field__multiline' => ($field[3] ?? false)])>{{ $field[1] ?: '—' }}</dd></div>@endforeach
-        @if(! $isWebsiteRequest && ! $isWebsiteContactChangeRequest && ! $isWebsiteStorageRequest && ! $isEmeetingRequest && $heading === 'รายละเอียดรายวิชา')
+        @if(! $isNetworkRequest && ! $isWebsiteRequest && ! $isWebsiteContactChangeRequest && ! $isWebsiteStorageRequest && ! $isEmeetingRequest && $heading === 'รายละเอียดรายวิชา')
             @foreach($record['instructors'] ?? [] as $instructor)<div class="detail-field"><dt>อาจารย์ผู้สอน {{ $loop->iteration }}</dt><dd>{{ $instructor['first'] }} {{ $instructor['last'] }}</dd></div><div class="detail-field"><dt>Email</dt><dd>{{ $instructor['email'] }}</dd></div>@endforeach
         @endif
     </dl></section>
 @endforeach
-@if(! $isWebsiteRequest && ! $isWebsiteContactChangeRequest && ! $isWebsiteStorageRequest && ! $isEmeetingRequest)
+@if(! $isNetworkRequest && ! $isWebsiteRequest && ! $isWebsiteContactChangeRequest && ! $isWebsiteStorageRequest && ! $isEmeetingRequest)
 <section class="detail-section"><h3>ระยะเวลาเปิด-ปิด <br class="requester-detail__mobile-heading-break">และลักษณะการดำเนินกิจกรรม</h3><dl class="detail-grid">
     <div class="detail-field"><dt>ระยะเวลาดำเนินกิจกรรม:</dt><dd>{{ $learningPeriod }}</dd></div>
     <div class="detail-field"><dt>ลักษณะการดำเนินกิจกรรม:</dt><dd>{{ $record['learning'] ?? '—' }}</dd></div>

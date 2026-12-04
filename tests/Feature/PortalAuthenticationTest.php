@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\PortalIdentityService;
 use Illuminate\Http\Request;
+use Illuminate\Session\TokenMismatchException;
 use Illuminate\Support\Facades\Route;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -11,6 +12,18 @@ use Tests\TestCase;
 
 class PortalAuthenticationTest extends TestCase
 {
+    public function test_expired_web_session_redirects_to_login_instead_of_showing_page_expired(): void
+    {
+        Route::middleware('web')->get('/_test/session-expired', function () {
+            throw new TokenMismatchException;
+        });
+
+        $this->withSession(['portal.actor' => ['pers_id' => 100, 'role' => 'user']])
+            ->get('/_test/session-expired')
+            ->assertRedirect('/login')
+            ->assertSessionMissing('portal.actor');
+    }
+
     public function test_protected_pages_require_login(): void
     {
         $this->get('/')->assertRedirect('/login');
@@ -55,6 +68,27 @@ class PortalAuthenticationTest extends TestCase
     public function test_removed_approver_page_is_not_available(): void
     {
         $this->get('/approver/reviews')->assertNotFound();
+    }
+
+    public function test_admin_login_redirects_to_admin_dashboard_when_a_requester_url_was_remembered(): void
+    {
+        config()->set('course-workflow.dev_role_switcher', false);
+        $identity = Mockery::mock(PortalIdentityService::class);
+        $identity->shouldReceive('authenticate')->once()->with('admin', 'secret')->andReturn([
+            'pers_id' => 100,
+            'role' => 'admin',
+        ]);
+        $this->app->instance(PortalIdentityService::class, $identity);
+
+        $formUrl = route('network-requests.form', ['CC-CN-06']);
+        $this->get($formUrl)->assertRedirect('/login')->assertSessionHas('url.intended', $formUrl);
+
+        $this->post('/login', ['buasri_id' => 'admin', 'password' => 'secret'])
+            ->assertRedirect(route('admin.dashboard'))
+            ->assertSessionMissing('url.intended');
+
+        $this->get($formUrl)->assertForbidden();
+        $this->post(route('network-requests.save-step', ['CC-CN-06', 1]))->assertForbidden();
     }
 
     #[DataProvider('staffHomeRoutes')]

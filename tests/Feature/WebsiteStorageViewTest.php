@@ -158,11 +158,13 @@ class WebsiteStorageViewTest extends TestCase
         $this->assertStringContainsString('<div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">พื้นที่เว็บไซต์ที่เพิ่มให้: 1 GB<br>ข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์: <span class="execution-detail-text">', $detailTemplate);
 
         $requesterHtml = view('portal.request-detail', compact('record'))->render();
-        $spacePosition = strpos($requesterHtml, '<dt>พื้นที่เว็บไซต์ที่เพิ่มให้</dt>');
-        $executionPosition = strpos($requesterHtml, '<dt>ข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์</dt>');
+        $spacePosition = strpos($requesterHtml, 'พื้นที่เว็บไซต์ที่เพิ่มให้:');
+        $executionPosition = strpos($requesterHtml, 'ข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์:');
         $this->assertNotFalse($spacePosition);
         $this->assertNotFalse($executionPosition);
         $this->assertTrue($spacePosition < $executionPosition);
+        $this->assertStringContainsString('document-row officer-result-card', $requesterHtml);
+        $this->assertStringContainsString('officer-result-card__item officer-result-card__detail', $requesterHtml);
         $this->assertStringContainsString('รอเจ้าหน้าที่ดำเนินการ', $requesterHtml);
         $this->assertStringNotContainsString('@elseif', $requesterHtml);
         $this->assertStringNotContainsString('@else', $requesterHtml);

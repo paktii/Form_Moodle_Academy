@@ -6,6 +6,31 @@ use Tests\TestCase;
 
 class WorkflowNotificationEmailTest extends TestCase
 {
+    public function test_batch_item_rows_are_normalized_for_email_output(): void
+    {
+        $html = view('emails.workflow-notification', [
+            'subject' => 'ทดสอบอีเมลคำร้อง',
+            'heading' => null,
+            'greeting' => null,
+            'intro' => 'ทดสอบ',
+            'rows' => [
+                'จำนวนรายการ' => '2 รายการ',
+                'รูปแบบรายการ' => 'แนบไฟล์หลายรายการ',
+            ],
+            'resultText' => null,
+            'resultTitle' => null,
+            'resultTone' => null,
+            'actionUrl' => null,
+            'actionLabel' => null,
+            'expiresAtText' => null,
+        ])->render();
+
+        $this->assertStringContainsString('หลายรายการ', $html);
+        $this->assertStringContainsString('>แนบไฟล์<', $html);
+        $this->assertStringNotContainsString('2 รายการ', $html);
+        $this->assertStringNotContainsString('แนบไฟล์หลายรายการ', $html);
+    }
+
     public function test_dean_email_keeps_the_detail_and_review_button(): void
     {
         $html = view('emails.workflow-notification', [
@@ -28,7 +53,7 @@ class WorkflowNotificationEmailTest extends TestCase
         $this->assertStringContainsString('REQ-001', $html);
     }
 
-    public function test_requester_email_shows_execution_result_without_an_action_button(): void
+    public function test_requester_completion_email_shows_execution_result_and_request_button(): void
     {
         $html = view('emails.workflow-notification', [
             'subject' => '[ดำเนินการเรียบร้อย] คำร้อง CC-ITED-06 ขอสร้างรายวิชา Moodle Academy',
@@ -37,14 +62,15 @@ class WorkflowNotificationEmailTest extends TestCase
             'intro' => 'สำนักคอมพิวเตอร์ได้ดำเนินการตามคำร้องของท่านเรียบร้อยแล้ว',
             'rows' => ['เลขที่คำร้อง' => 'REQ-002'],
             'resultText' => "Course ID: 12345\nสร้างรายวิชาเรียบร้อยแล้ว",
-            'actionUrl' => null,
-            'actionLabel' => null,
+            'actionUrl' => 'https://example.test/requests/2',
+            'actionLabel' => 'ดูคำร้อง',
             'expiresAtText' => null,
         ])->render();
 
         $this->assertStringContainsString('ผลการดำเนินการ', $html);
         $this->assertStringContainsString('Course ID: 12345', $html);
-        $this->assertStringNotContainsString('<a href=', $html);
+        $this->assertStringContainsString('ดูคำร้อง', $html);
+        $this->assertStringContainsString('https://example.test/requests/2', $html);
     }
 
     public function test_dean_email_can_omit_the_heading(): void

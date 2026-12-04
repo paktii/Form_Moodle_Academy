@@ -61,6 +61,82 @@ if (portalTabRoleMeta && validPortalTabRoles.includes(portalTabRole)) {
 const requesterShell = document.querySelector('[data-requester-shell]');
 const requesterSidebarToggle = requesterShell?.querySelector('[data-requester-sidebar-toggle]');
 const requesterSidebarCloseButtons = requesterShell?.querySelectorAll('[data-requester-sidebar-close]') ?? [];
+const requesterSidebarGroups = requesterShell?.querySelectorAll('[data-requester-sidebar-group]') ?? [];
+const requesterSidebarGroupAnimations = new WeakMap();
+
+function setRequesterSidebarGroup(group, expanded, animate = false) {
+    const toggle = group.querySelector('[data-requester-sidebar-group-toggle]');
+    const panel = group.querySelector('[data-requester-sidebar-group-panel]');
+    if (!toggle || !panel) return;
+
+    const previousAnimation = requesterSidebarGroupAnimations.get(group);
+    const wasHidden = panel.getAttribute('aria-hidden') === 'true';
+    const currentHeight = wasHidden ? 0 : panel.getBoundingClientRect().height;
+    const currentOpacity = wasHidden ? 0 : Number.parseFloat(getComputedStyle(panel).opacity) || 1;
+    previousAnimation?.cancel();
+    requesterSidebarGroupAnimations.delete(group);
+
+    group.classList.toggle('is-expanded', expanded);
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    panel.inert = !expanded;
+
+    if (!animate) {
+        panel.setAttribute('aria-hidden', expanded ? 'false' : 'true');
+        panel.style.removeProperty('height');
+        panel.style.removeProperty('opacity');
+        panel.style.removeProperty('overflow');
+        return;
+    }
+
+    if (expanded) {
+        panel.setAttribute('aria-hidden', 'false');
+        const expandedHeight = panel.scrollHeight;
+        const animation = panel.animate(
+            [
+                { height: `${currentHeight}px`, opacity: currentOpacity },
+                { height: `${expandedHeight}px`, opacity: 1 },
+            ],
+            { duration: 600, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' },
+        );
+        requesterSidebarGroupAnimations.set(group, animation);
+        animation.addEventListener('finish', () => {
+            if (requesterSidebarGroupAnimations.get(group) !== animation) return;
+            requesterSidebarGroupAnimations.delete(group);
+            panel.style.removeProperty('height');
+            panel.style.removeProperty('opacity');
+            panel.style.removeProperty('overflow');
+        }, { once: true });
+        return;
+    }
+
+    panel.setAttribute('aria-hidden', 'false');
+    const animation = panel.animate(
+        [
+            { height: `${currentHeight}px`, opacity: currentOpacity },
+            { height: '0px', opacity: 0 },
+        ],
+        { duration: 600, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' },
+    );
+    requesterSidebarGroupAnimations.set(group, animation);
+    animation.addEventListener('finish', () => {
+        if (requesterSidebarGroupAnimations.get(group) !== animation) return;
+        requesterSidebarGroupAnimations.delete(group);
+        panel.setAttribute('aria-hidden', 'true');
+        panel.style.removeProperty('height');
+        panel.style.removeProperty('opacity');
+        panel.style.removeProperty('overflow');
+    }, { once: true });
+}
+
+requesterSidebarGroups.forEach((group) => {
+    const toggle = group.querySelector('[data-requester-sidebar-group-toggle]');
+    toggle?.addEventListener('click', () => {
+        const shouldExpand = toggle.getAttribute('aria-expanded') !== 'true';
+        requesterSidebarGroups.forEach((candidate) => {
+            setRequesterSidebarGroup(candidate, shouldExpand && candidate === group, true);
+        });
+    });
+});
 
 function setRequesterSidebar(open) {
     if (!requesterShell || !requesterSidebarToggle) return;
@@ -268,9 +344,11 @@ if (portalActionResultDialog) {
     const resultIcon = portalActionResultDialog.querySelector('[data-portal-action-result-icon]');
     const resultMessage = portalActionResultDialog.querySelector('[data-portal-action-result-message]');
     let pendingRedirectUrl = null;
+    let pendingReload = false;
 
     function showPortalActionResult(title, message, trigger, successful) {
         pendingRedirectUrl = null;
+        pendingReload = false;
         portalActionResultDialog.classList.toggle('portal-modal--success', successful);
         if (resultTitle) resultTitle.textContent = title;
         if (resultContent) resultContent.className = successful ? 'success-message' : 'confirmation-message';
@@ -289,6 +367,7 @@ if (portalActionResultDialog) {
         event.preventDefault();
         if (!form.reportValidity()) return;
 
+        const submissionDialog = event.submitter?.closest('dialog') || form.closest('dialog');
         const controls = new Set([
             ...form.querySelectorAll('button'),
             ...(event.submitter ? [event.submitter] : []),
@@ -316,15 +395,30 @@ if (portalActionResultDialog) {
                 throw new Error(validationMessage || payload.message || fallbackMessage);
             }
 
-            form.closest('dialog')?.close();
+            submissionDialog?.close();
             showPortalActionResult(
                 'ดำเนินการสำเร็จ',
                 payload.message || 'บันทึกข้อมูลเรียบร้อยแล้ว',
                 event.submitter,
                 true,
             );
-            pendingRedirectUrl = payload.redirect_url
-                ? addPortalTabRole(payload.redirect_url).toString()
+            const removeAfterSuccess = form.hasAttribute('data-remove-after-success');
+            if (removeAfterSuccess) {
+                const rosterSection = form.closest('.student-roster');
+                const rosterDescription = rosterSection?.querySelector('.student-roster__heading p');
+                const rosterStatus = rosterSection?.querySelector('.roster-status');
+                if (rosterDescription) rosterDescription.textContent = 'แนบรายชื่อแล้วและรอเจ้าหน้าที่รับทราบ';
+                if (rosterStatus) {
+                    rosterStatus.className = 'roster-status roster-status--pending';
+                    rosterStatus.textContent = 'รอรับทราบ';
+                }
+                form.remove();
+                submissionDialog?.remove();
+            }
+            const successRedirectUrl = payload.redirect_url || form.dataset.successRedirect;
+            pendingReload = removeAfterSuccess;
+            pendingRedirectUrl = !removeAfterSuccess && successRedirectUrl
+                ? addPortalTabRole(successRedirectUrl).toString()
                 : null;
         } catch (error) {
             showPortalActionResult(
@@ -341,11 +435,32 @@ if (portalActionResultDialog) {
         }
     });
 
+    portalActionResultDialog.addEventListener('click', (event) => {
+        const closer = event.target.closest('[data-close-dialog]');
+        if (!closer || (!pendingRedirectUrl && !pendingReload)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        if (pendingReload) {
+            pendingReload = false;
+            window.location.reload();
+            return;
+        }
+        const redirectUrl = pendingRedirectUrl;
+        pendingRedirectUrl = null;
+        window.location.replace(redirectUrl);
+    });
+
     portalActionResultDialog.addEventListener('close', () => {
+        if (pendingReload) {
+            pendingReload = false;
+            window.location.reload();
+            return;
+        }
         if (!pendingRedirectUrl) return;
         const redirectUrl = pendingRedirectUrl;
         pendingRedirectUrl = null;
-        window.location.assign(redirectUrl);
+        window.location.replace(redirectUrl);
     });
 }
 
@@ -452,9 +567,31 @@ if (officerApprovalDialog) {
     const confirmBack = officerApprovalDialog.querySelector('[data-officer-approval-confirm-back]');
     const sendButton = officerApprovalDialog.querySelector('[data-officer-approval-send]');
     const cancelButton = officerApprovalDialog.querySelector('[data-officer-approval-cancel]');
+    const closeButton = officerApprovalDialog.querySelector('.modal-close');
     const executionDetail = officerApprovalDialog.querySelector('[data-officer-execution-detail]');
     const heading = officerApprovalDialog.querySelector('.modal-heading h2');
     let confirmationMode = null;
+
+    function resetOfficerApprovalForm() {
+        if (!form) return;
+
+        form.reset();
+        form.querySelectorAll('input:not([type="hidden"]), textarea, select').forEach((control) => {
+            if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type)) {
+                control.checked = false;
+            } else if (control instanceof HTMLSelectElement) {
+                control.selectedIndex = 0;
+            } else {
+                control.value = '';
+            }
+            control.setCustomValidity('');
+            control.classList.remove('form-field--error');
+        });
+        form.querySelectorAll('.field-error').forEach((message) => { message.hidden = true; });
+        form.querySelectorAll('[data-dropzone] input[type="file"]').forEach((input) => {
+            updateDropzoneFile(input);
+        });
+    }
 
     function showOfficerApprovalEntry() {
         confirmationMode = null;
@@ -490,6 +627,11 @@ if (officerApprovalDialog) {
     });
 
     cancelButton?.addEventListener('click', () => showOfficerApprovalConfirmation('cancel'));
+    closeButton?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showOfficerApprovalConfirmation('cancel');
+    });
     confirmBack?.addEventListener('click', showOfficerApprovalEntry);
     confirmAction?.addEventListener('click', () => {
         if (confirmationMode === 'submit') {
@@ -497,7 +639,7 @@ if (officerApprovalDialog) {
             return;
         }
         if (confirmationMode !== 'cancel') return;
-        form?.reset();
+        resetOfficerApprovalForm();
         showOfficerApprovalEntry();
         officerApprovalDialog.close();
     });
@@ -583,15 +725,20 @@ document.querySelectorAll('[data-conditional]').forEach((conditional) => {
         ? [conditional]
         : [...conditional.querySelectorAll('input, select, textarea')];
     const radios = document.querySelectorAll(`input[name="${conditional.dataset.conditional}"]`);
+    const itemModes = conditional.hasAttribute('data-conditional-single-item')
+        ? [...document.querySelectorAll('input[name="item_mode"]')]
+        : [];
     function update() {
         const selected = [...radios].find((radio) => radio.checked)?.value;
-        conditional.hidden = selected !== conditional.dataset.when;
+        const modeAllowsField = !itemModes.length || itemModes.some((radio) => radio.checked && radio.value === 'SINGLE');
+        conditional.hidden = !modeAllowsField || selected !== conditional.dataset.when;
         controls.forEach((control) => {
-            control.required = !conditional.hidden;
+            control.required = !conditional.hidden && !conditional.hasAttribute('data-conditional-optional');
             control.disabled = conditional.hidden;
         });
     }
     radios.forEach((radio) => radio.addEventListener('change', update));
+    itemModes.forEach((radio) => radio.addEventListener('change', update));
     update();
 });
 
@@ -627,6 +774,99 @@ if (websitePeriod) {
     };
     document.querySelectorAll('input[name="site_scope_type"]').forEach((radio) => radio.addEventListener('change', updateWebsitePeriod));
     updateWebsitePeriod();
+}
+
+const networkItemModeControls = document.querySelectorAll('[name="item_mode"]');
+const networkSingleItemFields = document.querySelectorAll('[data-network-single-item-field]');
+if (networkItemModeControls.length && networkSingleItemFields.length) {
+    const updateNetworkSingleItemFields = () => {
+        const selectedMode = [...networkItemModeControls].find((control) => control.type !== 'radio' || control.checked)?.value;
+        const isSingleItem = selectedMode === 'SINGLE';
+        networkSingleItemFields.forEach((field) => {
+            field.querySelectorAll('[data-conditional]').forEach((conditional) => {
+                const selectedValue = field.querySelector(`input[name="${conditional.dataset.conditional}"]:checked`)?.value;
+                conditional.hidden = !isSingleItem || selectedValue !== conditional.dataset.when;
+            });
+            const inputs = field.querySelectorAll('input, select, textarea');
+            if (!inputs.length) return;
+            inputs.forEach((input) => {
+                const hiddenConditional = input.closest('[data-conditional][hidden]');
+                input.disabled = !isSingleItem || Boolean(hiddenConditional);
+                input.required = isSingleItem && !hiddenConditional && !field.hasAttribute('data-network-single-item-optional');
+            });
+            const requiredIndicator = field.querySelector('[data-required-indicator]');
+            if (requiredIndicator) requiredIndicator.hidden = !isSingleItem || field.hasAttribute('data-network-single-item-optional');
+        });
+    };
+    networkItemModeControls.forEach((control) => control.addEventListener('change', updateNetworkSingleItemFields));
+    updateNetworkSingleItemFields();
+}
+
+const groupMailChangeTypeField = document.querySelector('[data-group-mail-change-type]');
+const groupMailCurrentField = document.querySelector('[data-group-mail-change-current]');
+const groupMailRenameField = document.querySelector('[data-group-mail-change-rename]');
+const groupMailAdminFields = document.querySelector('[data-group-mail-change-admin]');
+if (groupMailChangeTypeField && groupMailCurrentField && groupMailRenameField && groupMailAdminFields) {
+    const groupMailChangeTypeControls = [...groupMailChangeTypeField.querySelectorAll('input[name="change_type"]')];
+    const currentGroupMailInput = groupMailCurrentField.querySelector('input[name="current_group_mail"]');
+    const currentGroupMailIndicator = groupMailCurrentField.querySelector('[data-required-indicator]');
+    const newGroupMailInput = groupMailRenameField.querySelector('input[name="new_group_mail"]');
+    const requiredIndicator = groupMailRenameField.querySelector('[data-required-indicator]');
+    const newAdminInputs = [...groupMailAdminFields.querySelectorAll('input')];
+    const updateGroupMailChangeFields = () => {
+        const selectedChangeType = groupMailChangeTypeControls.find((control) => control.checked)?.value ?? '';
+        const isRename = selectedChangeType === 'RENAME';
+        const isChangeAdmin = selectedChangeType === 'CHANGE_ADMIN';
+        const needsCurrentGroupMail = isRename || selectedChangeType === 'CANCEL';
+        groupMailCurrentField.hidden = !needsCurrentGroupMail;
+        groupMailCurrentField.classList.toggle('col-span-full', !isRename);
+        groupMailRenameField.hidden = !isRename;
+        groupMailAdminFields.hidden = !isChangeAdmin;
+        if (currentGroupMailInput) {
+            currentGroupMailInput.required = needsCurrentGroupMail;
+            if (!needsCurrentGroupMail) currentGroupMailInput.value = '';
+        }
+        if (currentGroupMailIndicator) currentGroupMailIndicator.hidden = !needsCurrentGroupMail;
+        if (newGroupMailInput) {
+            newGroupMailInput.required = isRename;
+            if (!isRename) newGroupMailInput.value = '';
+        }
+        if (requiredIndicator) requiredIndicator.hidden = !isRename;
+        newAdminInputs.forEach((input) => {
+            input.required = isChangeAdmin;
+            if (!isChangeAdmin) input.value = '';
+            const indicator = input.closest('.form-label')?.querySelector('[data-required-indicator]');
+            if (indicator) indicator.hidden = !isChangeAdmin;
+        });
+    };
+
+    groupMailChangeTypeControls.forEach((control) => control.addEventListener('change', updateGroupMailChangeFields));
+    updateGroupMailChangeFields();
+}
+
+const networkServiceStart = document.querySelector('[data-network-start-date]');
+const networkServiceEnd = document.querySelector('[data-network-end-date]');
+if (networkServiceStart && networkServiceEnd) {
+    const nextDate = (value) => {
+        const [year, month, day] = value.split('-').map(Number);
+        const date = new Date(year, month - 1, day + 1);
+        const pad = (part) => String(part).padStart(2, '0');
+
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    };
+    const updateNetworkServiceEnd = () => {
+        const minimumEnd = nextDate(networkServiceStart.value || networkServiceStart.min);
+        networkServiceEnd.min = minimumEnd;
+        networkServiceEnd.setCustomValidity(
+            networkServiceEnd.value && networkServiceEnd.value < minimumEnd
+                ? 'วันที่สิ้นสุดต้องเป็นหลังจากวันที่เริ่มใช้งาน'
+                : '',
+        );
+    };
+
+    networkServiceStart.addEventListener('change', updateNetworkServiceEnd);
+    networkServiceEnd.addEventListener('change', updateNetworkServiceEnd);
+    updateNetworkServiceEnd();
 }
 
 const activityDetails = document.querySelector('[data-activity-details]');
@@ -1197,6 +1437,86 @@ document.querySelectorAll('[data-acting-dean]').forEach((field) => {
 });
 
 const adminAssignmentConfirmDialog = document.getElementById('admin-assignment-confirm-dialog');
+
+document.querySelectorAll('[data-admin-form-grid]').forEach((grid) => {
+    const groups = [...grid.querySelectorAll('[data-admin-form-group]')];
+    const animations = new WeakMap();
+    const setGroupExpanded = (group, expanded, animate = false) => {
+        const toggle = group.querySelector('[data-admin-form-group-toggle]');
+        const panel = group.querySelector('[data-admin-form-group-panel]');
+        if (!toggle || !panel) return;
+
+        const previousAnimation = animations.get(group);
+        const wasHidden = panel.getAttribute('aria-hidden') === 'true';
+        const currentHeight = wasHidden ? 0 : panel.getBoundingClientRect().height;
+        const currentOpacity = wasHidden ? 0 : Number.parseFloat(getComputedStyle(panel).opacity) || 1;
+        previousAnimation?.cancel();
+        animations.delete(group);
+
+        group.classList.toggle('is-expanded', expanded);
+        toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        panel.inert = !expanded;
+
+        if (!animate) {
+            panel.setAttribute('aria-hidden', expanded ? 'false' : 'true');
+            panel.style.removeProperty('height');
+            panel.style.removeProperty('opacity');
+            panel.style.removeProperty('overflow');
+            return;
+        }
+
+        if (expanded) {
+            panel.setAttribute('aria-hidden', 'false');
+            const expandedHeight = panel.scrollHeight;
+            const animation = panel.animate(
+                [
+                    { height: `${currentHeight}px`, opacity: currentOpacity },
+                    { height: `${expandedHeight}px`, opacity: 1 },
+                ],
+                { duration: 600, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' },
+            );
+            animations.set(group, animation);
+            animation.addEventListener('finish', () => {
+                if (animations.get(group) !== animation) return;
+                animations.delete(group);
+                panel.style.removeProperty('height');
+                panel.style.removeProperty('opacity');
+                panel.style.removeProperty('overflow');
+            }, { once: true });
+            return;
+        }
+
+        panel.setAttribute('aria-hidden', 'false');
+        const animation = panel.animate(
+            [
+                { height: `${currentHeight}px`, opacity: currentOpacity },
+                { height: '0px', opacity: 0 },
+            ],
+            { duration: 600, easing: 'cubic-bezier(0.4, 0, 0.2, 1)' },
+        );
+        animations.set(group, animation);
+        animation.addEventListener('finish', () => {
+            if (animations.get(group) !== animation) return;
+            animations.delete(group);
+            panel.setAttribute('aria-hidden', 'true');
+            panel.style.removeProperty('height');
+            panel.style.removeProperty('opacity');
+            panel.style.removeProperty('overflow');
+        }, { once: true });
+    };
+
+    groups.forEach((group) => {
+        const toggle = group.querySelector('[data-admin-form-group-toggle]');
+        toggle?.addEventListener('click', () => {
+            const shouldExpand = toggle.getAttribute('aria-expanded') !== 'true';
+            groups.forEach((candidate) => {
+                setGroupExpanded(candidate, shouldExpand && candidate === group, true);
+            });
+        });
+    });
+
+});
+
 if (adminAssignmentConfirmDialog) {
     const dialogTitle = adminAssignmentConfirmDialog.querySelector('.modal-heading h2');
     const message = adminAssignmentConfirmDialog.querySelector('[data-admin-assignment-confirm-message]');
@@ -1675,13 +1995,32 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
     const error = upload.querySelector('[data-multi-upload-error]');
     const emptyState = document.querySelector('[data-additional-document-empty]');
     const attachmentContent = document.querySelector('[data-additional-documents-content]');
+    const errorHome = document.createComment('multi-upload-error-home');
+    error.before(errorHome);
     const form = document.getElementById(input.getAttribute('form')) || input.closest('form');
     const maxFiles = Number(upload.dataset.maxFiles || 5);
     const allowedExtensions = input.accept.split(',').map((extension) => extension.trim().toLowerCase());
     const studentRosterSelector = upload.dataset.studentRosterSelector === 'true';
+    const rosterFieldName = upload.dataset.rosterFieldName || 'student_roster_file';
+    const rosterLabel = upload.dataset.rosterLabel || 'ใช้เป็นรายชื่อผู้เรียน';
+    const deviceListModeMessage = rosterFieldName === 'network_list_file' ? form?.dataset.deviceListModeMessage : null;
+    const deviceItemModes = deviceListModeMessage ? [...form.querySelectorAll('input[name="item_mode"]')] : [];
+    const rosterChoiceSelector = `input[name="${rosterFieldName}"]`;
     const enrollmentInputs = [...document.querySelectorAll('input[name="enrollment"]')];
     let selectedFiles = [];
     let selectedNewRosterFile = null;
+
+    function canSelectDeviceList() {
+        const mode = deviceItemModes.length
+            ? deviceItemModes.find((control) => control.checked)?.value
+            : form?.dataset.savedItemMode;
+        return mode === 'BATCH';
+    }
+
+    function clearDeviceListSelection() {
+        selectedNewRosterFile = null;
+        list.querySelectorAll(`${rosterChoiceSelector}:checked`).forEach((radio) => { radio.checked = false; });
+    }
 
     function existingCount() {
         return list.querySelectorAll('[data-existing-file]').length;
@@ -1706,7 +2045,7 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
         const enabled = studentRosterEnabled();
         upload.querySelectorAll('[data-roster-choice]').forEach((choice) => {
             choice.hidden = !enabled;
-            const radio = choice.querySelector('input[name="student_roster_file"]');
+            const radio = choice.querySelector(`input[name="${rosterFieldName}"]`);
             if (radio) radio.disabled = !enabled;
         });
     }
@@ -1725,6 +2064,24 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
         upload.classList.toggle('is-empty', !hasFiles);
         if (emptyState) emptyState.hidden = hasFiles;
         attachmentContent?.classList.toggle('has-files', hasFiles);
+        syncErrorPlacement(hasFiles);
+    }
+
+    function syncErrorPlacement(hasFiles = list.children.length > 0) {
+        const isRosterSelectionError = error.dataset.rosterValidationError === 'true'
+            && error.textContent.trim() !== '';
+        const showWithAttachedFiles = attachmentContent && hasFiles && isRosterSelectionError;
+
+        if (showWithAttachedFiles) {
+            attachmentContent.append(error);
+            attachmentContent.classList.add('has-error');
+            upload.classList.remove('has-error');
+            return;
+        }
+
+        errorHome.after(error);
+        attachmentContent?.classList.remove('has-error');
+        if (isRosterSelectionError) upload.classList.add('has-error');
     }
 
     function renderNewFiles() {
@@ -1746,11 +2103,11 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
 
                 const rosterRadio = document.createElement('input');
                 rosterRadio.type = 'radio';
-                rosterRadio.name = 'student_roster_file';
+                rosterRadio.name = rosterFieldName;
                 rosterRadio.value = `new:${index}`;
                 rosterRadio.checked = file === selectedNewRosterFile;
                 if (input.getAttribute('form')) rosterRadio.setAttribute('form', input.getAttribute('form'));
-                rosterChoice.append(rosterRadio, 'ใช้เป็นรายชื่อผู้เรียน');
+                rosterChoice.append(rosterRadio, rosterLabel);
             }
 
             const remove = document.createElement('button');
@@ -1770,13 +2127,15 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
         syncStudentRosterChoices();
     }
 
-    input.addEventListener('change', () => {
+    function addFiles(incoming) {
         error.textContent = '';
-        const incoming = [...input.files];
+        error.dataset.rosterValidationError = 'false';
+        upload.classList.remove('has-error');
         for (const file of incoming) {
             const extension = `.${file.name.split('.').pop()?.toLowerCase()}`;
-            if (!allowedExtensions.includes(extension)) {
-                error.textContent = 'รองรับเฉพาะไฟล์ PDF, DOC, DOCX, XLS, XLSX และ CSV';
+            if (allowedExtensions.length && !allowedExtensions.includes(extension)) {
+                const types = allowedExtensions.map((type) => type.slice(1).toUpperCase()).join(', ');
+                error.textContent = `รองรับเฉพาะไฟล์ ${types}`;
                 continue;
             }
             if (file.size > 10 * 1024 * 1024) {
@@ -1792,7 +2151,31 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
             selectedFiles.push(file);
         }
         renderNewFiles();
+        upload.classList.toggle('has-error', error.textContent !== '');
+    }
+
+    input.addEventListener('change', () => addFiles(Array.from(input.files)));
+
+    upload.addEventListener('dragover', (event) => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        trigger.classList.add('is-dragging');
     });
+
+    upload.addEventListener('dragleave', (event) => {
+        if (!upload.contains(event.relatedTarget)) trigger.classList.remove('is-dragging');
+    });
+
+    upload.addEventListener('drop', (event) => {
+        trigger.classList.remove('is-dragging');
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        const files = Array.from(event.dataTransfer.files);
+        if (files.length) addFiles(files);
+    });
+
+    input.addEventListener('invalid', () => upload.classList.add('has-error'));
 
     list.addEventListener('click', (event) => {
         const removeNew = event.target.closest('[data-remove-new]');
@@ -1817,12 +2200,75 @@ document.querySelectorAll('[data-multi-upload]').forEach((upload) => {
     });
 
     list.addEventListener('change', (event) => {
-        const rosterRadio = event.target.closest('input[name="student_roster_file"]');
+        const rosterRadio = event.target.closest(`input[name="${rosterFieldName}"]`);
         if (!rosterRadio?.checked) return;
+        if (deviceListModeMessage && !canSelectDeviceList()) {
+            clearDeviceListSelection();
+            error.textContent = deviceListModeMessage;
+            error.dataset.rosterValidationError = 'true';
+            syncErrorPlacement();
+            return;
+        }
         selectedNewRosterFile = rosterRadio.value.startsWith('new:')
             ? selectedFiles[Number(rosterRadio.value.slice(4))]
             : null;
+        if (error.dataset.rosterValidationError === 'true') {
+            error.textContent = '';
+            error.dataset.rosterValidationError = 'false';
+            upload.classList.remove('has-error');
+            syncErrorPlacement();
+        }
     });
+
+    if (deviceListModeMessage) {
+        if (!canSelectDeviceList()) clearDeviceListSelection();
+        deviceItemModes.forEach((control) => control.addEventListener('change', () => {
+            if (!canSelectDeviceList()) clearDeviceListSelection();
+            if (error.textContent.trim() === deviceListModeMessage) {
+                error.textContent = '';
+                error.dataset.rosterValidationError = 'false';
+                upload.classList.remove('has-error');
+                syncErrorPlacement();
+            }
+        }));
+    }
+
+    if (form?.hasAttribute('data-require-batch-list') && rosterFieldName === 'network_list_file') {
+        const itemModes = [...form.querySelectorAll('input[name="item_mode"]')];
+        const missingFileMessage = 'กรุณาดาวน์โหลด Template และแนบไฟล์รายการเครื่องแม่ข่าย';
+        const missingSelectionMessage = 'กรุณาเลือกไฟล์รายการเครื่องแม่ข่าย';
+        const rosterRadioSelector = `input[name="${rosterFieldName}"]:not(:disabled)`;
+
+        function clearBatchListError() {
+            if (![missingFileMessage, missingSelectionMessage].includes(error.textContent.trim())) return;
+            error.textContent = '';
+            error.dataset.rosterValidationError = 'false';
+            upload.classList.remove('has-error');
+            syncErrorPlacement();
+        }
+
+        itemModes.forEach((mode) => mode.addEventListener('change', clearBatchListError));
+        list.addEventListener('change', (event) => {
+            if (event.target.matches(rosterRadioSelector) && event.target.checked) clearBatchListError();
+        });
+
+        form.addEventListener('submit', (event) => {
+            if (event.defaultPrevented || event.submitter?.value === 'back') return;
+            const itemMode = itemModes.length
+                ? itemModes.find((mode) => mode.checked)?.value
+                : form.dataset.savedItemMode;
+            if (itemMode !== 'BATCH' || list.querySelector(`${rosterRadioSelector}:checked`)) return;
+
+            event.preventDefault();
+            const firstListChoice = list.querySelector(rosterRadioSelector);
+            error.textContent = firstListChoice ? missingSelectionMessage : missingFileMessage;
+            error.dataset.rosterValidationError = 'true';
+            upload.classList.add('has-error');
+            syncErrorPlacement();
+            event.submitter?.closest('dialog')?.close();
+            (firstListChoice || input).focus();
+        });
+    }
 
     enrollmentInputs.forEach((enrollment) => enrollment.addEventListener('change', syncStudentRosterChoices));
 
@@ -2328,9 +2774,20 @@ if (officerRejectDialog) {
     const confirmBack = officerRejectDialog.querySelector('[data-officer-reject-confirm-back]');
     const sendButton = officerRejectDialog.querySelector('[data-officer-reject-send]');
     const cancelButton = officerRejectDialog.querySelector('[data-officer-reject-cancel]');
+    const closeButton = officerRejectDialog.querySelector('.modal-close');
     const form = officerRejectDialog.querySelector('form');
     const textarea = form?.querySelector('textarea[name="reason"]');
     let confirmationMode = null;
+
+    function resetOfficerRejectForm() {
+        form?.reset();
+        if (textarea) {
+            textarea.value = '';
+            textarea.setCustomValidity('');
+            textarea.classList.remove('form-field--error');
+        }
+        form?.querySelectorAll('.field-error').forEach((message) => { message.hidden = true; });
+    }
 
     function showEntry() {
         confirmationMode = null;
@@ -2369,6 +2826,11 @@ if (officerRejectDialog) {
     });
 
     cancelButton?.addEventListener('click', () => showConfirmation('cancel'));
+    closeButton?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showConfirmation('cancel');
+    });
     confirmBack?.addEventListener('click', showEntry);
 
     confirmAction?.addEventListener('click', () => {
@@ -2377,12 +2839,20 @@ if (officerRejectDialog) {
             return;
         }
         if (confirmationMode === 'cancel') {
-            form?.reset();
+            resetOfficerRejectForm();
             showEntry();
             officerRejectDialog.close();
         }
     });
 
+    officerRejectDialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        if (confirmationMode) {
+            showEntry();
+            return;
+        }
+        showConfirmation('cancel');
+    });
     officerRejectDialog.addEventListener('close', showEntry);
 }
 
@@ -2395,9 +2865,20 @@ if (deanRejectDialog) {
     const confirmBack = deanRejectDialog.querySelector('[data-dean-reject-confirm-back]');
     const sendButton = deanRejectDialog.querySelector('[data-dean-reject-send]');
     const cancelButton = deanRejectDialog.querySelector('[data-dean-reject-cancel]');
+    const closeButton = deanRejectDialog.querySelector('.modal-close');
     const form = deanRejectDialog.querySelector('form');
     const textarea = form?.querySelector('textarea[name="reason"]');
     let confirmationMode = null;
+
+    function resetDeanRejectForm() {
+        form?.reset();
+        if (textarea) {
+            textarea.value = '';
+            textarea.setCustomValidity('');
+            textarea.classList.remove('form-field--error');
+        }
+        form?.querySelectorAll('.field-error').forEach((message) => { message.hidden = true; });
+    }
 
     function showDeanRejectEntry() {
         confirmationMode = null;
@@ -2436,6 +2917,11 @@ if (deanRejectDialog) {
     });
 
     cancelButton?.addEventListener('click', () => showDeanRejectConfirmation('cancel'));
+    closeButton?.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        showDeanRejectConfirmation('cancel');
+    });
     confirmBack?.addEventListener('click', showDeanRejectEntry);
 
     confirmAction?.addEventListener('click', () => {
@@ -2444,12 +2930,20 @@ if (deanRejectDialog) {
             return;
         }
         if (confirmationMode === 'cancel') {
-            form?.reset();
+            resetDeanRejectForm();
             showDeanRejectEntry();
             deanRejectDialog.close();
         }
     });
 
+    deanRejectDialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        if (confirmationMode) {
+            showDeanRejectEntry();
+            return;
+        }
+        showDeanRejectConfirmation('cancel');
+    });
     deanRejectDialog.addEventListener('close', showDeanRejectEntry);
 }
 
@@ -2457,4 +2951,55 @@ document.querySelectorAll('[data-report-filter]').forEach((form) => {
     form.querySelectorAll('select').forEach((select) => {
         select.addEventListener('change', () => form.requestSubmit());
     });
+});
+
+document.querySelectorAll('[data-group-mail-admin-copy]').forEach((button) => {
+    if (!(button instanceof HTMLButtonElement)) return;
+
+    const form = button.closest('form');
+    if (!form) return;
+    const label = button.querySelector('[data-group-mail-admin-copy-label]');
+
+    const fieldPairs = [
+        ['contact_first', 'group_admin_first'],
+        ['contact_last', 'group_admin_last'],
+        ['contact_position', 'group_admin_position'],
+        ['contact_email', 'group_admin_email'],
+        ['contact_phone', 'group_admin_phone'],
+    ].map(([sourceName, targetName]) => {
+        const source = form.elements.namedItem(sourceName);
+        const target = form.elements.namedItem(targetName);
+
+        if (!(source instanceof HTMLInputElement) || !(target instanceof HTMLInputElement)) return null;
+        target.dataset.groupMailAdminField = '';
+
+        return { source, target };
+    }).filter(Boolean);
+
+    const isUsingCoordinator = () => button.getAttribute('aria-pressed') === 'true';
+
+    const syncAdminFields = ({ clear = false } = {}) => {
+        const active = isUsingCoordinator();
+        fieldPairs.forEach(({ source, target }) => {
+            if (active) target.value = source.value;
+            if (clear) target.value = '';
+            target.readOnly = active;
+            target.setAttribute('aria-readonly', active ? 'true' : 'false');
+        });
+        if (label) {
+            label.textContent = active
+                ? 'ยกเลิกการใช้ข้อมูลเดียวกับผู้ประสานงาน'
+                : 'ใช้ข้อมูลเดียวกับผู้ประสานงาน';
+        }
+    };
+
+    button.addEventListener('click', () => {
+        const active = !isUsingCoordinator();
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        syncAdminFields({ clear: !active });
+    });
+    fieldPairs.forEach(({ source }) => source.addEventListener('input', () => {
+        if (isUsingCoordinator()) syncAdminFields();
+    }));
+    syncAdminFields();
 });

@@ -117,6 +117,7 @@
     }
 
     .dean-approval-card__summary {
+        font-size: 14px;
         line-height: 1.6;
     }
 
@@ -168,6 +169,7 @@
     }
 
     .execution-detail-row {
+        align-items: flex-start;
         min-height: 76px;
         font-size: 14px;
     }
@@ -179,6 +181,76 @@
 
     .execution-detail-row .course-result__edit {
         align-self: flex-start;
+    }
+
+    .officer-result-card {
+        display: grid;
+        grid-auto-rows: 1fr;
+        align-items: stretch;
+        gap: 0;
+        min-height: 0;
+        padding: 0;
+    }
+
+    .officer-result-section__heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+    }
+
+    .detail-page .officer-result-section__heading h3 {
+        margin: 0;
+    }
+
+    .officer-result-section__heading .course-result__edit {
+        width: auto;
+    }
+
+    .officer-result-card__item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+        min-height: 56px;
+        padding: 12px 16px;
+    }
+
+    .officer-result-card__detail {
+        font-size: 14px;
+    }
+
+    .officer-result-card__item > .portal-icon {
+        flex: 0 0 auto;
+        margin-top: 0;
+    }
+
+    .officer-result-card__file {
+        position: relative;
+        align-items: center;
+        margin-top: 0;
+        padding: 12px 16px;
+        border-top: 0;
+    }
+
+    .officer-result-card__file::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 16px;
+        left: 16px;
+        height: 1px;
+        background: #d7dde5;
+    }
+
+    .officer-result-card__file > .portal-icon {
+        margin-top: 0;
+    }
+
+    .officer-result-card__file .document-row__download {
+        flex: 0 0 auto;
+        margin-left: auto;
     }
 
     .approver-document-download > .portal-icon {
@@ -435,6 +507,20 @@
             overflow: visible;
             text-overflow: clip;
             white-space: normal;
+        }
+
+        .dean-approval-card__approver {
+            display: grid;
+            grid-template-columns: max-content minmax(0, 1fr);
+            column-gap: 4px;
+        }
+
+        .dean-approval-card__personal-name {
+            display: block;
+        }
+
+        .dean-approval-card__approver + br {
+            display: none;
         }
 
         .detail-page--officer .attachment-card .roster-document-row .document-row__name {

@@ -1,3 +1,17 @@
+@php
+    $displayRows = $rows;
+    $itemModeText = (string) ($displayRows['รูปแบบรายการ'] ?? '');
+
+    if (array_key_exists('จำนวนรายการ', $displayRows) && $itemModeText !== '') {
+        if (str_contains($itemModeText, 'แนบไฟล์')) {
+            $displayRows['จำนวนรายการ'] = 'หลายรายการ';
+            $displayRows['รูปแบบรายการ'] = 'แนบไฟล์';
+        } elseif (str_contains($itemModeText, 'กรอก')) {
+            $displayRows['จำนวนรายการ'] = '1 รายการ';
+            $displayRows['รูปแบบรายการ'] = 'กรอกฟอร์ม';
+        }
+    }
+@endphp
 <!doctype html>
 <html lang="th">
 <head>
@@ -44,10 +58,15 @@
                             @endif
 
                             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:24px;border-collapse:collapse;">
-                                @foreach($rows as $label => $value)
+                                @foreach($displayRows as $label => $value)
                                     <tr>
-                                        <td class="email-label" style="padding:10px 12px 10px 0;color:#6b7280;width:190px;border-bottom:1px solid #e5e7eb;vertical-align:top;line-height:1.6;">{{ $label }}</td>
-                                        <td class="email-value" style="padding:10px 0;font-weight:600;border-bottom:1px solid #e5e7eb;vertical-align:top;line-height:1.6;word-break:break-word;">{{ $value }}</td>
+                                        <td class="email-label" style="padding:10px 12px 10px 0;color:#6b7280;width:190px;border-bottom:1px solid #e5e7eb;vertical-align:top;line-height:1.6;">@if($label === 'ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่')ชื่อ-นามสกุล<br>ผู้ดูแล Group mail ใหม่@else{{ $label }}@endif</td>
+                                        <td class="email-value" style="padding:10px 0;font-weight:600;border-bottom:1px solid #e5e7eb;vertical-align:top;line-height:1.6;word-break:break-word;">@if(($linkCcCn03RequestTitleEmail ?? false) && $label === 'ชื่อคำร้อง')@php
+                                                $requestTitlePrefix = 'ขอใช้งาน Group mail-';
+                                                $requestTitleEmail = str_starts_with((string) $value, $requestTitlePrefix)
+                                                    ? substr((string) $value, strlen($requestTitlePrefix))
+                                                    : (string) $value;
+                                            @endphp<span style="color:#111827;text-decoration:none;">{{ $requestTitlePrefix }}</span><a href="mailto:{{ $requestTitleEmail }}" style="color:#1155cc;text-decoration:underline;">{{ $requestTitleEmail }}</a>@else{{ $value }}@endif</td>
                                     </tr>
                                 @endforeach
                             </table>

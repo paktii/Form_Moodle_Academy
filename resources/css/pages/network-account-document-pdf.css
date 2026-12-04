@@ -1,0 +1,153 @@
+@font-face {
+    font-family: Sarabun;
+    src: url('../../fonts/Sarabun-Regular.ttf') format('truetype');
+    font-weight: 400;
+}
+
+@font-face {
+    font-family: Sarabun;
+    src: url('../../fonts/Sarabun-Bold.ttf') format('truetype');
+    font-weight: 700;
+}
+
+@page { size: A4; margin: 0; }
+@page server-ip-request { margin-top: 12mm; }
+@page server-ip-request:first { margin-top: 0; }
+
+* { box-sizing: border-box; }
+
+html, body { width: 210mm; margin: 0; }
+
+body {
+    color: #111;
+    background: #fff;
+    font-family: Sarabun, sans-serif;
+    font-size: 9.5pt;
+    line-height: 1.35;
+}
+
+.account-document {
+    width: 210mm;
+    min-height: 297mm;
+    padding: 12mm 15mm 9mm;
+    overflow-wrap: anywhere;
+}
+
+.account-document--server-ip { page: server-ip-request; }
+
+.account-document--list {
+    break-before: page;
+    page-break-before: always;
+    padding-top: 10mm;
+}
+
+.account-document--group-mail .account-fields { gap: .6mm; }
+.account-document--group-mail .account-certification { font-size: 8.5pt; }
+.account-document--group-mail .account-signatures > div { min-height: 29mm; }
+
+.account-header {
+    width: 100%;
+    margin: 0 0 4mm;
+    padding-bottom: 4mm;
+    border-bottom: 1.5pt solid #0e2b5c;
+}
+
+.account-header__logo { vertical-align: middle; }
+.account-header__logo img { position: relative; top: 2mm; width: 17mm; height: 17mm; object-fit: contain; vertical-align: middle; }
+.account-header__title { vertical-align: middle; }
+.account-header__title h1 { position: relative; top: 1mm; margin: 0; font-size: 13pt; font-weight: 700; line-height: 1.35; }
+
+.account-fields { display: grid; gap: 1mm; margin: 2mm 0 3mm; }
+.account-field { display: grid; grid-template-columns: 45mm minmax(0, 1fr); min-height: 6mm; align-items: end; }
+.account-field > span { align-self: center; }
+.account-field > b { min-width: 0; min-height: 5.5mm; border-bottom: .25mm dotted #222; padding: 0 2mm .7mm; white-space: pre-wrap; font-weight: 400; }
+.account-field--multiline { align-items: start; }
+.account-field--multiline > span { align-self: start; }
+.account-field--split { grid-template-columns: 45mm auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 2mm; }
+
+.account-certification { border: .25mm solid #222; padding: 1.5mm 2.5mm; font-size: 8.2pt; }
+.account-certification h2 { margin: 0 0 .5mm; text-align: center; text-decoration: underline; font-size: 10.5pt; }
+.account-certification p { margin: .5mm 0; }
+.account-certification ol { margin: .6mm 0 .6mm 6mm; padding-left: 4mm; list-style: decimal outside; }
+.account-certification li { padding-left: 1.5mm; }
+
+.account-signatures { display: grid; grid-template-columns: 1fr 1fr; border: .25mm solid #222; border-top: 0; }
+.account-document--device-ip .account-signatures { border-top: .25mm solid #222; }
+.account-signatures > div { min-height: 35mm; padding: 1.5mm 2.5mm; }
+.account-signatures > div + div { border-left: .25mm solid #222; }
+.account-signatures h2 { margin: 0 0 2mm; padding: 1mm 0; background: #f0f0f0; font-size: 9.5pt; }
+.account-signatures p { display: grid; grid-template-columns: 16mm 1fr; margin: 1.4mm 0; }
+.account-signatures p span { min-height: 4.5mm; border-bottom: .25mm dotted #222; padding: 0 1mm; text-align: center; }
+
+.account-staff { margin-top: 3mm; border: .25mm solid #222; }
+.account-staff-page-block { break-inside: avoid-page; }
+.account-staff > h2 { margin: 0; padding: 1mm 2.5mm; background: #ececec; font-size: 10.5pt; }
+.account-staff__section { min-height: 11mm; border-top: .25mm solid #222; padding: 1mm 2.5mm; }
+.account-staff__section > strong { display: block; text-decoration: underline; }
+.account-staff__line { display: grid; grid-template-columns: 12mm 1fr 28mm 1fr; gap: 2mm; margin: 1mm 0 0 5mm; align-items: end; }
+.account-staff__line > span { min-height: 4mm; border-bottom: .25mm dotted #222; padding: 0 1mm; }
+.account-staff__decisions { display: flex; gap: 5mm; margin: 1mm 0 0; }
+.account-staff__result { display: grid; grid-template-columns: 26mm 1fr; gap: 2mm; margin: 1mm 0 0; }
+.account-staff__result--assigned-ip { grid-template-columns: minmax(26mm, max-content) minmax(0, 1fr); min-height: 2lh; align-items: end; }
+.account-staff__result--assigned-ip > b { white-space: nowrap; }
+.account-staff__result span { min-height: 4mm; border-bottom: .25mm dotted #222; white-space: pre-wrap; }
+.document-checkbox { position: relative; display: inline-block; width: 4mm; height: 4mm; margin-right: 1mm; vertical-align: -.8mm; border: .35mm solid #111; border-radius: 50%; }
+.document-checkbox.is-checked::after { position: absolute; top: .7mm; left: .7mm; width: 2mm; height: 2mm; content: ""; border-radius: 50%; background: #111; }
+
+.server-pdf-details { border: .25mm solid #222; margin: 1mm 0; }
+.server-pdf-details h2 { margin: 0; padding: 1mm 2mm; background: #f0f0f0; font-size: 9.5pt; }
+.server-pdf-details__body { padding: 0 2mm 1mm; }
+.server-pdf-details .account-field,
+.server-pdf-details__options { grid-template-columns: 51mm minmax(0, 1fr); }
+.server-pdf-details .server-pdf-details__identity {
+    grid-template-columns: 51mm minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: 1.5mm;
+}
+.server-pdf-details__options { display: grid; margin: 1mm 0; }
+.server-pdf-details__choices { display: grid; gap: 1mm; min-width: 0; }
+/* Keep the original I-Pass section height after placing both options on one row. */
+.server-pdf-details__choices--ipass { grid-template-rows: 1fr auto 1fr; }
+.server-pdf-details__choice-row { display: grid; grid-template-columns: 43mm 1fr; }
+.server-pdf-details__line {
+    min-width: 0;
+    min-height: 4.5mm;
+    border-bottom: .25mm dotted #222;
+    padding: 0 1mm;
+    white-space: pre-wrap;
+}
+.server-pdf-details__port {
+    display: grid;
+    grid-template-columns: 39mm auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 2mm;
+    padding-left: 6mm;
+}
+.server-pdf-details__box { border-radius: 0; }
+.server-pdf-details__box.is-checked::after {
+    top: .05mm;
+    left: .95mm;
+    width: 1mm;
+    height: 2mm;
+    border: solid #111;
+    border-width: 0 .35mm .35mm 0;
+    border-radius: 0;
+    background: transparent;
+    transform: rotate(45deg);
+}
+/* Preserve the original bottom spacing and pagination after removing the note. */
+.server-pdf-details__body::after { display: block; content: "\00a0"; margin-top: 1mm; font-size: 8pt; }
+
+.account-note { display: grid; grid-template-columns: 17mm 1fr; gap: 1mm; margin-top: 2mm; font-size: 8pt; }
+.account-note strong { text-decoration: underline; }
+.account-note p { margin: 0; }
+
+.account-list-note { margin: 0 0 3mm; font-size: 10pt; text-align: center; }
+.account-list-note strong { display: block; font-size: 11pt; }
+.account-list-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.account-list-table th, .account-list-table td { height: 9.5mm; border: .25mm solid #222; padding: 1mm; text-align: center; font-weight: 400; }
+.account-list-table th { height: 14mm; background: #f3f3f3; font-size: 9.5pt; }
+.account-list-table th:nth-child(1) { width: 14mm; }
+.account-list-table th:nth-child(2) { width: 59mm; }
+.account-list-table th:nth-child(3) { width: 39mm; }
+.account-list-table th:nth-child(4) { width: 37mm; }
+.account-list-table th:nth-child(5) { width: 33mm; }

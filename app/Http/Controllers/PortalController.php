@@ -130,6 +130,12 @@ class PortalController extends Controller
         $request->session()->regenerate();
         $request->session()->put('portal.actor', $matched);
 
+        if ($matched['role'] === 'admin') {
+            $request->session()->forget('url.intended');
+
+            return redirect()->route('admin.dashboard');
+        }
+
         return redirect()->intended(route($this->homeRoute($matched['role'])));
     }
 
@@ -221,7 +227,10 @@ class PortalController extends Controller
         abort_unless($this->isCurrentDeanReviewLink($courseRequest, $request->integer('notification')), 410);
         $courseDocument = $courseRequest->documents()
             ->whereKey($document)
-            ->whereIn('document_type_code', ['ADDITIONAL_DOCUMENT', 'STUDENT_ROSTER'])
+            ->whereIn('document_type_code', [
+                'ADDITIONAL_DOCUMENT', 'STUDENT_ROSTER',
+                'CN02_ACCOUNT_LIST', 'CN05_DEVICE_LIST', 'CN06_SERVER_LIST',
+            ])
             ->firstOrFail();
 
         /** @var FilesystemAdapter $disk */
@@ -320,7 +329,12 @@ class PortalController extends Controller
     public function index(Request $request, string $role = 'user')
     {
         $query = CourseRequest::query()->with($this->recordRelations());
-        $formTypeCodes = ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05', 'CC-ITED-06'];
+        $formTypeCodes = FormType::query()
+            ->where('is_active', 'Y')
+            ->orderBy('sort_order')
+            ->pluck('form_type_code')
+            ->map(fn ($formTypeCode) => (string) $formTypeCode)
+            ->all();
 
         if ($role === 'user') {
             $query->where('requester_pers_id', $this->actor($request)['pers_id'])
@@ -1718,6 +1732,602 @@ class PortalController extends Controller
         return redirect()->route('requests.index');
     }
 
+    public function networkForm(Request $request, string $formType, int $step = 1)
+    {
+        $definitions = $this->networkFormDefinitions();
+        abort_unless(isset($definitions[$formType]), 404);
+        $usesDeanReviewStep = $this->networkUsesDeanReviewStep($formType);
+        $allowedSteps = $usesDeanReviewStep ? [1, 2, 3] : [1, 2];
+        abort_unless(in_array($step, $allowedSteps, true), 404);
+        if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true) && $step === 2) {
+            return redirect()->route('network-requests.form', [$formType, 1]);
+        }
+
+        $data = $request->session()->get('portal.network_draft', []);
+        if (($data['form_type_code'] ?? $formType) !== $formType) {
+            $this->deletePendingFiles($data);
+            $this->deletePendingFile($data, 'network');
+            $request->session()->forget(['portal.network_draft', 'portal.network_completed']);
+            $data = [];
+        }
+        if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true) && ! empty($data['network_path'])) {
+            $data = $this->migrateDeviceListDraftToAdditionalFiles($data);
+            $request->session()->put('portal.network_draft', $data);
+        }
+        if ($usesDeanReviewStep) {
+            $person = $this->personnelDirectory->findByPersonId((int) $this->actor($request)['pers_id']);
+            if ($person !== null) {
+                $defaults = $this->personnelDirectory->coordinatorDefaults($person);
+                $data = array_replace([
+                    'contact_first' => $defaults['coordinator_first'] ?? '',
+                    'contact_last' => $defaults['coordinator_last'] ?? '',
+                    'contact_position' => $defaults['coordinator_position'] ?? '',
+                    'contact_phone' => $defaults['coordinator_phone'] ?? '',
+                    'contact_email' => $defaults['coordinator_email'] ?? '',
+                ], $data);
+            }
+        }
+
+        $deanOptions = [];
+        if ($usesDeanReviewStep && $step === 3) {
+            if (empty($data['request_no'])) {
+                $data['request_no'] = $this->nextRequestNumber();
+                $request->session()->put('portal.network_draft.request_no', $data['request_no']);
+            }
+            $deanOptions = $this->websiteDeanOptionsForTargetDepartment((int) ($data['target_dept_id'] ?? 0));
+            if (empty($data['dean_pers_id']) && $deanOptions !== []) {
+                $data['dean_pers_id'] = (int) array_key_first($deanOptions);
+                $data['dean_name'] = $this->personName($data['dean_pers_id']);
+                $request->session()->put('portal.network_draft.dean_pers_id', $data['dean_pers_id']);
+                $request->session()->put('portal.network_draft.dean_name', $data['dean_name']);
+            }
+        }
+
+        $departments = FacultyDean::query()
+            ->where('is_active', 'Y')
+            ->orderBy('target_dept_id')
+            ->pluck('target_dept_id')
+            ->map(fn ($departmentId) => (int) $departmentId)
+            ->unique()
+            ->mapWithKeys(fn (int $departmentId) => [
+                $departmentId => $this->departmentName($departmentId),
+            ]);
+
+        return view('portal.network-form', [
+            'formType' => $formType,
+            'definition' => $definitions[$formType],
+            'step' => $step,
+            'steps' => [
+                1 => 'ข้อมูลส่วนงานและรายละเอียดคำร้อง',
+                2 => match ($formType) {
+                    'CC-CN-02' => 'ผู้ประสานงานและคำรับรอง',
+                    'CC-CN-03' => 'ข้อมูลผู้ประสานงานและผู้ดูแล (Admin) Group mail และคำรับรอง',
+                    'CC-CN-04' => 'ข้อมูลผู้ประสานงานและคำรับรอง',
+                    default => 'ข้อมูลผู้ประสานงาน',
+                },
+                ...($usesDeanReviewStep ? [3 => 'เลือกผู้รับรองและตรวจสอบเอกสาร'] : []),
+            ],
+            'data' => $data,
+            'departments' => $departments,
+            'subdepartments' => $this->departmentDirectory->subdepartmentOptions(),
+            'subdepartmentParents' => $this->departmentDirectory->subdepartmentParents(),
+            'deanOptions' => $deanOptions,
+            'documentDownloadFilename' => $usesDeanReviewStep && ! empty($data['request_no'])
+                ? $this->requestDocumentFilename($data['request_no'], $formType)
+                : $formType.'.pdf',
+        ]);
+    }
+
+    public function saveNetworkStep(Request $request, string $formType, int $step)
+    {
+        abort_unless(isset($this->networkFormDefinitions()[$formType]), 404);
+        $usesDeanReviewStep = $this->networkUsesDeanReviewStep($formType);
+        $allowedSteps = $usesDeanReviewStep ? [1, 2, 3] : [1, 2];
+        abort_unless(in_array($step, $allowedSteps, true), 404);
+
+        $existing = $request->session()->get('portal.network_draft', []);
+        if (($existing['form_type_code'] ?? $formType) !== $formType) {
+            $this->deletePendingFiles($existing);
+            $this->deletePendingFile($existing, 'network');
+            $existing = [];
+        }
+        $ipListLabel = match ($formType) {
+            'CC-CN-05' => 'ไฟล์รายการอุปกรณ์',
+            'CC-CN-06' => 'ไฟล์รายการเครื่องแม่ข่าย',
+            default => null,
+        };
+        if ($ipListLabel !== null && ! empty($existing['network_path'])) {
+            $existing = $this->migrateDeviceListDraftToAdditionalFiles($existing);
+            $request->session()->put('portal.network_draft', $existing);
+        }
+        if (in_array(0, array_map('intval', (array) $request->input('remove_additional', [])), true)
+            && ! empty($existing['network_path'])) {
+            $this->deletePendingFile($existing, 'network');
+            foreach (['network_path', 'network_name', 'network_mime', 'network_size', 'network_pending'] as $fileKey) {
+                unset($existing[$fileKey]);
+            }
+            $request->session()->put('portal.network_draft', $existing);
+        }
+
+        if (in_array($formType, ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'], true) && in_array($step, [2, 3], true)) {
+            $attachmentData = $request->validate([
+                'additional_documents' => ['nullable', 'array', 'max:5'],
+                'additional_documents.*' => ['file', 'mimes:pdf,doc,docx,xls,xlsx,csv', 'max:10240'],
+                'remove_additional' => ['nullable', 'array'],
+                'remove_additional.*' => ['integer', 'min:0'],
+                'network_list_file' => ['nullable', 'string', 'regex:/^(existing|new):\d+$/'],
+            ], $this->networkValidationMessages());
+            $existing = $this->mergeNetworkAdditionalFiles(
+                $request,
+                $existing,
+                $attachmentData,
+                $request->input('navigation') !== 'back' && (
+                    ($formType === 'CC-CN-02' && $step === 3)
+                    || ($ipListLabel !== null && ($existing['item_mode'] ?? null) === 'BATCH')
+                ),
+                $ipListLabel ?? 'ไฟล์รายชื่อผู้ขอบัญชี',
+                $ipListLabel !== null
+                    ? 'กรุณาดาวน์โหลด Template และแนบ'.$ipListLabel
+                    : 'กรุณาดาวน์โหลด template รายชื่อ และแนบข้อมูลรายชื่อขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)',
+                $ipListLabel !== null
+                    ? 'กรุณาเลือก'.$ipListLabel
+                    : 'กรุณาเลือกไฟล์ Excel หรือ CSV หนึ่งไฟล์เป็นไฟล์รายชื่อผู้ขอบัญชี',
+                allowNetworkList: $ipListLabel === null || ($existing['item_mode'] ?? null) === 'BATCH',
+            );
+            $request->session()->put('portal.network_draft', $existing);
+        }
+
+        if ($step === 3) {
+            foreach ([1, 2] as $completedStep) {
+                if (! $request->session()->get("portal.network_completed.$completedStep")) {
+                    return redirect()->route('network-requests.form', [$formType, $completedStep])
+                        ->withErrors(['form' => 'กรุณากรอกข้อมูลส่วนนี้ให้ครบก่อนส่งคำร้อง']);
+                }
+            }
+
+            $required = $request->input('navigation') === 'back' ? 'nullable' : 'required';
+            $activeDeanPersonIds = $this->validDeanPersonIdsForSubmission(
+                $request,
+                (int) ($existing['target_dept_id'] ?? 0),
+            );
+            $deanRequired = $required === 'required'
+                && ($activeDeanPersonIds !== [] || $this->usesTestNotificationRecipient())
+                    ? 'required'
+                    : 'nullable';
+            $deanData = $request->validate(array_merge([
+                'dean_pers_id' => [$deanRequired, 'integer', Rule::in($activeDeanPersonIds)],
+            ], $this->actingDeanRules($required === 'required')), [
+                'dean_pers_id.required' => 'กรุณาเลือกคณบดี ผู้อำนวยการ หรือหัวหน้าส่วนงาน',
+                'dean_pers_id.in' => 'ผู้รับรองที่เลือกไม่ได้อยู่ในรายชื่อปัจจุบันของส่วนงาน',
+            ]);
+            $deanData = $this->resolveActingDean($deanData, $required === 'required');
+            if (isset($deanData['dean_pers_id'])) {
+                $deanData['dean_pers_id'] = (int) $deanData['dean_pers_id'];
+                $deanData['dean_name'] = $this->personName($deanData['dean_pers_id']);
+            }
+            $existing = array_replace($existing, $deanData, ['form_type_code' => $formType]);
+            $request->session()->put('portal.network_draft', $existing);
+
+            if ($request->input('navigation') === 'back') {
+                return redirect()->route('network-requests.form', [$formType, in_array($formType, ['CC-CN-05', 'CC-CN-06'], true) ? 1 : 2]);
+            }
+
+            return $this->storeNetworkRequest($request, $formType);
+        }
+
+        if ($step === 2) {
+            if ($request->input('navigation') === 'back') {
+                if ($request->hasFile('list_file')) {
+                    $this->deletePendingFile($existing, 'network');
+                    $existing = array_replace($existing, $this->storeDraftFile($request->file('list_file'), 'network'));
+                }
+                $contactRules = [
+                    'contact_position' => ['nullable', 'string', 'max:200'],
+                    'contact_email' => ['nullable', 'email', 'max:254'],
+                    'contact_phone' => ['nullable', 'string', 'max:50'],
+                ];
+                if ($usesDeanReviewStep) {
+                    $contactRules['contact_first'] = ['nullable', 'string', 'max:100'];
+                    $contactRules['contact_last'] = ['nullable', 'string', 'max:100'];
+                } else {
+                    $contactRules['contact_name'] = ['nullable', 'string', 'max:300'];
+                }
+                if ($formType === 'CC-CN-03') {
+                    foreach (['first', 'last', 'position', 'email', 'phone'] as $field) {
+                        $contactRules['group_admin_'.$field] = ['nullable', 'string', 'max:'.($field === 'email' ? '254' : ($field === 'position' ? '200' : '100'))];
+                    }
+                    $contactRules['group_admin_email'] = ['nullable', 'email', 'max:254'];
+                }
+                $contact = $request->validate($contactRules);
+                $request->session()->put('portal.network_draft', array_replace($existing, $contact));
+
+                return redirect()->route('network-requests.form', [$formType, 1]);
+            }
+
+            if (! $request->session()->get('portal.network_completed.1')) {
+                return redirect()->route('network-requests.form', [$formType, 1])
+                    ->withErrors(['form' => 'กรุณากรอกข้อมูลส่วนที่ 1 ให้ครบก่อน']);
+            }
+
+            if ($usesDeanReviewStep) {
+                $contact = $request->validate($this->networkCoordinatorRules($formType), $this->networkValidationMessages());
+                $request->session()->put('portal.network_draft', array_replace($existing, $contact, [
+                    'form_type_code' => $formType,
+                ]));
+                $request->session()->put('portal.network_completed.2', true);
+
+                return redirect()->route('network-requests.form', [$formType, 3]);
+            }
+
+            return $this->storeNetworkRequest($request, $formType);
+        }
+
+        $departmentIds = FacultyDean::query()
+            ->where('is_active', 'Y')
+            ->pluck('target_dept_id')
+            ->map(fn ($departmentId) => (int) $departmentId)
+            ->unique()
+            ->values()
+            ->all();
+        $rules = [
+            'target_dept_id' => ['required', 'integer', Rule::in($departmentIds)],
+            'target_subdept_id' => [
+                'nullable',
+                'integer',
+                Rule::in($this->departmentDirectory->subdepartmentsFor((int) $request->input('target_dept_id'))->keys()->all()),
+            ],
+        ] + $this->networkDetailRules($formType, false);
+        $this->deriveDeviceItemCount($request, $formType, $existing);
+        if (in_array($formType, ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'], true)) {
+            $rules['additional_documents'] = ['nullable', 'array', 'max:5'];
+            $rules['additional_documents.*'] = ['file', 'mimes:pdf,doc,docx,xls,xlsx,csv', 'max:10240'];
+            $rules['remove_additional'] = ['nullable', 'array'];
+            $rules['remove_additional.*'] = ['integer', 'min:0'];
+            if (in_array($formType, ['CC-CN-02', 'CC-CN-05', 'CC-CN-06'], true)) {
+                $rules['network_list_file'] = ['nullable', 'string', 'regex:/^(existing|new):\d+$/'];
+            }
+        }
+        if ($formType === 'CC-CN-06' && ($request->input('item_mode') === 'BATCH' || ! $request->boolean('public_ip_required'))) {
+            $rules['tcp_port'] = ['nullable', 'integer', 'between:1,65535'];
+            $rules['udp_port'] = ['nullable', 'integer', 'between:1,65535'];
+        }
+        $validated = $request->validate($rules, $this->networkValidationMessages());
+        $this->validateNetworkItemMode($formType, $validated);
+        if ($formType === 'CC-CN-06' && ($validated['item_mode'] === 'BATCH' || ! $request->boolean('public_ip_required'))) {
+            $validated['tcp_port'] = null;
+            $validated['udp_port'] = null;
+        }
+
+        if ($formType === 'CC-CN-04' && ($validated['change_type'] ?? null) !== 'CHANGE_ADMIN') {
+            foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $contactKey) {
+                unset($existing[$contactKey]);
+            }
+        }
+
+        if (in_array($formType, ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'], true)) {
+            $existing = $this->mergeNetworkAdditionalFiles(
+                $request,
+                $existing,
+                $validated,
+                false,
+                $ipListLabel ?? 'ไฟล์รายชื่อผู้ขอบัญชี',
+                $ipListLabel !== null
+                    ? 'กรุณาดาวน์โหลด Template และแนบ'.$ipListLabel
+                    : 'กรุณาดาวน์โหลด template รายชื่อ และแนบข้อมูลรายชื่อขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)',
+                $ipListLabel !== null
+                    ? 'กรุณาเลือก'.$ipListLabel
+                    : 'กรุณาเลือกไฟล์ Excel หรือ CSV หนึ่งไฟล์เป็นไฟล์รายชื่อผู้ขอบัญชี',
+                allowNetworkList: $ipListLabel === null || ($validated['item_mode'] ?? null) === 'BATCH',
+            );
+            if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)
+                && ($validated['item_mode'] ?? null) === 'BATCH'
+                && ! collect($existing['additional_files'] ?? [])->contains(
+                    fn (array $file) => $this->isStudentRosterFile($file)
+                )) {
+                $request->session()->put('portal.network_draft', $existing);
+                throw ValidationException::withMessages([
+                    'network_list_file' => 'กรุณาดาวน์โหลด Template และแนบ'.$ipListLabel,
+                ]);
+            }
+            unset($validated['additional_documents'], $validated['remove_additional'], $validated['network_list_file']);
+        }
+
+        if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)) {
+            $request->session()->put('portal.network_draft', $existing);
+            $validated += $request->validate($this->networkCoordinatorRules($formType), $this->networkValidationMessages());
+        }
+
+        if ($request->hasFile('list_file')) {
+            $this->deletePendingFile($existing, 'network');
+            $existing = array_replace($existing, $this->storeDraftFile($request->file('list_file'), 'network'));
+        } elseif (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)
+            && ($validated['item_mode'] ?? null) === 'SINGLE'
+            && ! empty($existing['network_path'])) {
+            $this->deletePendingFile($existing, 'network');
+            foreach (['network_path', 'network_name', 'network_mime', 'network_size', 'network_pending'] as $fileKey) {
+                unset($existing[$fileKey]);
+            }
+        }
+        unset($validated['list_file']);
+        if ($usesDeanReviewStep
+            && isset($validated['target_dept_id'])
+            && (int) ($existing['target_dept_id'] ?? 0) !== (int) $validated['target_dept_id']) {
+            foreach (['dean_pers_id', 'dean_name', 'dean_is_acting', 'acting_dean_buasri_id', 'acting_dean_pers_id', 'acting_dean_name'] as $deanKey) {
+                unset($existing[$deanKey]);
+            }
+        }
+        $data = array_replace($existing, $validated, ['form_type_code' => $formType]);
+        $request->session()->put('portal.network_draft', $data);
+        $request->session()->put('portal.network_completed.1', true);
+
+        if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)) {
+            $request->session()->put('portal.network_completed.2', true);
+
+            return redirect()->route('network-requests.form', [$formType, 3]);
+        }
+
+        return redirect()->route('network-requests.form', [$formType, 2]);
+    }
+
+    private function networkCoordinatorRules(string $formType): array
+    {
+        $rules = [
+            'contact_first' => ['required', 'string', 'max:100'],
+            'contact_last' => ['required', 'string', 'max:100'],
+            'contact_position' => ['required', 'string', 'max:200'],
+            'contact_email' => ['required', 'email', 'max:254', in_array($formType, ['CC-CN-03', 'CC-CN-04'], true) ? 'regex:/@g\.swu\.ac\.th$/i' : 'regex:/@(?:g\.)?swu\.ac\.th$/i'],
+            'contact_phone' => ['required', 'string', 'max:50'],
+        ];
+
+        if ($formType === 'CC-CN-03') {
+            $rules += [
+                'group_admin_first' => ['required', 'string', 'max:100'],
+                'group_admin_last' => ['required', 'string', 'max:100'],
+                'group_admin_position' => ['required', 'string', 'max:200'],
+                'group_admin_email' => ['required', 'email', 'max:254', 'regex:/@g\.swu\.ac\.th$/i'],
+                'group_admin_phone' => ['required', 'string', 'max:50'],
+            ];
+        }
+
+        return $rules;
+    }
+
+    public function clearNetworkStep(Request $request, string $formType, int $step)
+    {
+        abort_unless(isset($this->networkFormDefinitions()[$formType]), 404);
+        $allowedSteps = $this->networkUsesDeanReviewStep($formType) ? [1, 2, 3] : [1, 2];
+        abort_unless(in_array($step, $allowedSteps, true), 404);
+
+        $draft = $request->session()->get('portal.network_draft', []);
+        $keys = match ($step) {
+            1 => array_merge(['target_dept_id', 'target_subdept_id'], array_keys($this->networkDetailRules($formType, false))),
+            2 => ['contact_name', 'contact_first', 'contact_last', 'contact_position', 'contact_email', 'contact_phone', 'group_admin_first', 'group_admin_last', 'group_admin_position', 'group_admin_email', 'group_admin_phone'],
+            3 => ['dean_pers_id', 'dean_name', 'dean_is_acting', 'acting_dean_buasri_id', 'acting_dean_pers_id', 'acting_dean_name'],
+            default => [],
+        };
+        if ($step === 1) {
+            $this->deletePendingFiles($draft);
+            $this->deletePendingFile($draft, 'network');
+            $keys = array_merge($keys, ['network_path', 'network_name', 'network_mime', 'network_size', 'network_pending', 'additional_files']);
+            $request->session()->forget('portal.network_completed.1');
+            if (in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)) {
+                $keys = array_merge($keys, array_keys($this->networkCoordinatorRules($formType)));
+                $request->session()->forget('portal.network_completed.2');
+            }
+        }
+        if ($step === 2) {
+            $request->session()->forget('portal.network_completed.2');
+        }
+        foreach (array_unique($keys) as $key) {
+            unset($draft[$key]);
+        }
+        $draft['form_type_code'] = $formType;
+        $request->session()->put('portal.network_draft', $draft);
+
+        return back();
+    }
+
+    public function storeNetworkRequest(Request $request, string $formType)
+    {
+        $definitions = $this->networkFormDefinitions();
+        abort_unless(isset($definitions[$formType]), 404);
+
+        $draft = $request->session()->get('portal.network_draft', []);
+        $isSingleIp = in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)
+            && $request->input('item_mode', $draft['item_mode'] ?? null) === 'SINGLE';
+        if ($isSingleIp && ($draft['form_type_code'] ?? $formType) === $formType) {
+            $draft = $this->migrateDeviceListDraftToAdditionalFiles($draft);
+        }
+        if (($draft['form_type_code'] ?? $formType) === $formType) {
+            $request->mergeIfMissing($draft);
+        }
+        $this->deriveDeviceItemCount($request, $formType, $draft);
+
+        $departmentIds = FacultyDean::query()
+            ->where('is_active', 'Y')
+            ->pluck('target_dept_id')
+            ->map(fn ($departmentId) => (int) $departmentId)
+            ->unique()
+            ->values()
+            ->all();
+
+        $contactEmailRules = ['required', 'email', 'max:254'];
+        if ($formType === 'CC-CN-02') {
+            $contactEmailRules[] = 'regex:/@(?:g\.)?swu\.ac\.th$/i';
+        } elseif (in_array($formType, ['CC-CN-03', 'CC-CN-04', 'CC-CN-05'], true)) {
+            $contactEmailRules[] = 'regex:/@g\.swu\.ac\.th$/i';
+        }
+        $commonRules = [
+            'target_dept_id' => ['required', 'integer', Rule::in($departmentIds)],
+            'target_subdept_id' => [
+                'nullable',
+                'integer',
+                Rule::in($this->departmentDirectory->subdepartmentsFor((int) $request->input('target_dept_id'))->keys()->all()),
+            ],
+            'contact_position' => [$this->networkUsesDeanReviewStep($formType) ? 'required' : 'nullable', 'string', 'max:200'],
+            'contact_email' => $contactEmailRules,
+            'contact_phone' => ['required', 'string', 'max:50'],
+        ];
+        if ($this->networkUsesDeanReviewStep($formType)) {
+            $commonRules['contact_first'] = ['required', 'string', 'max:100'];
+            $commonRules['contact_last'] = ['required', 'string', 'max:100'];
+            $activeDeanPersonIds = $this->validDeanPersonIdsForSubmission(
+                $request,
+                (int) $request->input('target_dept_id'),
+            );
+            $commonRules['dean_pers_id'] = ['required', 'integer', Rule::in($activeDeanPersonIds)];
+            $commonRules = array_merge($commonRules, $this->actingDeanRules(true));
+            if ($formType === 'CC-CN-03') {
+                $commonRules = array_merge($commonRules, [
+                    'group_admin_first' => ['required', 'string', 'max:100'],
+                    'group_admin_last' => ['required', 'string', 'max:100'],
+                    'group_admin_position' => ['required', 'string', 'max:200'],
+                    'group_admin_email' => ['required', 'email', 'max:254', 'regex:/@g\.swu\.ac\.th$/i'],
+                    'group_admin_phone' => ['required', 'string', 'max:50'],
+                ]);
+            }
+        } else {
+            $commonRules['contact_name'] = ['required', 'string', 'max:300'];
+        }
+        $hasSelectedNetworkList = collect($draft['additional_files'] ?? [])->contains(
+            fn (array $file) => (bool) ($file['additional_is_network_list'] ?? false)
+        );
+        $specificRules = $this->networkDetailRules(
+            $formType,
+            in_array($formType, ['CC-CN-02', 'CC-CN-05', 'CC-CN-06'], true)
+                ? (! $hasSelectedNetworkList && empty($draft['network_path']))
+                : empty($draft['network_path'])
+        );
+        if ($formType === 'CC-CN-06' && ($request->input('item_mode') === 'BATCH' || ! $request->boolean('public_ip_required'))) {
+            $specificRules['tcp_port'] = ['nullable', 'integer', 'between:1,65535'];
+            $specificRules['udp_port'] = ['nullable', 'integer', 'between:1,65535'];
+        }
+
+        $data = $request->validate($commonRules + $specificRules, $this->networkValidationMessages());
+        if ($this->networkUsesDeanReviewStep($formType)) {
+            $data = $this->resolveActingDean($data, true);
+            $data['request_no'] = $draft['request_no'] ?? null;
+        }
+        $this->validateNetworkItemMode($formType, $data);
+        $data['additional_files'] = $draft['additional_files'] ?? [];
+
+        $storedFile = $request->hasFile('list_file')
+            ? $this->storeDraftFile($request->file('list_file'), 'network')
+            : (! empty($draft['network_path']) ? $draft : null);
+        $storedFileIsDraft = ! $request->hasFile('list_file') && ! empty($draft['network_path']);
+
+        try {
+            $courseRequest = DB::connection('course133')->transaction(function () use ($request, $formType, $data, $storedFile, $isSingleIp) {
+                $actor = $this->actor($request);
+                $dean = FacultyDean::query()
+                    ->where('target_dept_id', (int) $data['target_dept_id'])
+                    ->when($this->networkUsesDeanReviewStep($formType), fn ($query) => $query->where('dean_pers_id', (int) $data['dean_pers_id']))
+                    ->where('is_active', 'Y')
+                    ->orderBy('faculty_dean_id')
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                $deanIsActing = $this->networkUsesDeanReviewStep($formType) && (bool) ($data['dean_is_acting'] ?? false);
+                $deanPersonId = $deanIsActing
+                    ? (int) $data['acting_dean_pers_id']
+                    : (int) $dean->dean_pers_id;
+
+                $courseRequest = CourseRequest::query()->create([
+                    'request_no' => $data['request_no'] ?? $this->nextRequestNumber(),
+                    'form_type_code' => $formType,
+                    'requester_pers_id' => (int) $actor['pers_id'],
+                    'target_dept_id' => (int) $data['target_dept_id'],
+                    'target_subdept_id' => isset($data['target_subdept_id']) ? (int) $data['target_subdept_id'] : null,
+                    'dean_pers_id' => $deanPersonId,
+                    'dean_principal_pers_id' => (int) $dean->dean_pers_id,
+                    'dean_is_acting' => $deanIsActing,
+                    'dean_position_name' => $dean->position_name,
+                    'request_title' => $this->networkRequestTitle($formType, $data),
+                    'status_code' => 'PENDING_DEAN_REVIEW',
+                    'submitted_at' => now(),
+                ]);
+
+                $detail = $this->networkDetailPayload($formType, $data);
+                $courseRequest->{$this->networkDetailRelation($formType)}()->create($detail);
+                $courseRequest->networkCoordinatorContact()->create([
+                    'contact_role_code' => 'NETWORK_COORDINATOR',
+                    'pers_id' => null,
+                    'full_name' => $this->networkUsesDeanReviewStep($formType)
+                        ? trim($data['contact_first'].' '.$data['contact_last'])
+                        : trim($data['contact_name']),
+                    'position_name' => filled($data['contact_position'] ?? null) ? trim($data['contact_position']) : null,
+                    'email' => trim($data['contact_email']),
+                    'phone' => trim($data['contact_phone']),
+                    'is_primary' => true,
+                ]);
+                if ($formType === 'CC-CN-03') {
+                    $courseRequest->groupMailAdminContact()->create([
+                        'contact_role_code' => 'GROUP_MAIL_ADMIN',
+                        'pers_id' => null,
+                        'full_name' => trim($data['group_admin_first'].' '.$data['group_admin_last']),
+                        'position_name' => trim($data['group_admin_position']),
+                        'email' => trim($data['group_admin_email']),
+                        'phone' => trim($data['group_admin_phone']),
+                        'is_primary' => true,
+                    ]);
+                }
+                if ($formType === 'CC-CN-04' && ($data['change_type'] ?? null) === 'CHANGE_ADMIN') {
+                    $courseRequest->groupMailAdminContact()->create([
+                        'contact_role_code' => 'GROUP_MAIL_ADMIN',
+                        'pers_id' => null,
+                        'full_name' => trim($data['new_admin_first'].' '.$data['new_admin_last']),
+                        'position_name' => trim($data['new_admin_position']),
+                        'email' => trim($data['new_admin_email']),
+                        'phone' => trim($data['new_admin_phone']),
+                        'is_primary' => true,
+                    ]);
+                }
+
+                if ($storedFile !== null) {
+                    $this->createDocument(
+                        $courseRequest,
+                        $this->networkInputDocumentType($formType),
+                        $storedFile,
+                        'network',
+                        (int) $actor['pers_id'],
+                    );
+                }
+                foreach ($this->draftAdditionalFiles($data) as $additional) {
+                    if (($additional['additional_pending'] ?? false) && isset($additional['additional_path'])) {
+                        $this->createDocument(
+                            $courseRequest,
+                            ! $isSingleIp && ($additional['additional_is_network_list'] ?? false)
+                                ? $this->networkInputDocumentType($formType)
+                                : 'ADDITIONAL_DOCUMENT',
+                            $additional,
+                            'additional',
+                            (int) $actor['pers_id'],
+                        );
+                    }
+                }
+
+                $this->addHistory($courseRequest, 'PENDING_DEAN_REVIEW', (int) $actor['pers_id'], 'REQUESTER');
+                $this->queueNotification(
+                    $courseRequest,
+                    'DEAN_REVIEW_REQUIRED',
+                    $this->personRecipient((int) $courseRequest->dean_pers_id, 'ผู้รับรอง'),
+                    $actor,
+                );
+
+                return $courseRequest;
+            });
+        } catch (Throwable $exception) {
+            if ($storedFile !== null && ! $storedFileIsDraft) {
+                $this->deletePendingFile($storedFile, 'network');
+            }
+            throw $exception;
+        }
+
+        $request->session()->forget(['portal.network_draft', 'portal.network_completed']);
+
+        return redirect()->route('requests.show', $courseRequest->request_id)
+            ->with('success', 'ส่งคำร้องเรียบร้อยแล้ว<br>คำร้องอยู่ในสถานะรอการรับรอง');
+    }
+
     public function detail(Request $request, int $id, string $role = 'user')
     {
         $courseRequest = $this->findAuthorized($request, $id, $role);
@@ -1939,24 +2549,50 @@ class PortalController extends Controller
         $isWebsiteStorageRequest = $requestType === 'CC-ITED-04';
         $isEmeetingRequest = $requestType === 'CC-ITED-05';
         $isMoodleCourseRequest = $requestType === 'CC-ITED-06';
-        $requiresExecutionDetail = $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest;
+        $isNetworkRequest = str_starts_with((string) $requestType, 'CC-CN-');
+        $networkRequest = $isNetworkRequest
+            ? CourseRequest::query()->with($this->networkDetailRelation((string) $requestType))->findOrFail($id)
+            : null;
+        $networkDetail = $networkRequest !== null
+            ? $networkRequest->getRelation($this->networkDetailRelation((string) $requestType))
+            : null;
+        $networkNeedsAssignedIp = in_array($requestType, ['CC-CN-05', 'CC-CN-06'], true)
+            && $networkDetail?->item_mode === 'SINGLE';
+        $networkNeedsResultFile = $requestType === 'CC-CN-02'
+            || (in_array($requestType, ['CC-CN-05', 'CC-CN-06'], true) && $networkDetail?->item_mode === 'BATCH');
+        $requiresExecutionDetail = $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest || $isNetworkRequest;
         $executionDetailMessage = match (true) {
             $isWebsiteContactChangeRequest => 'กรุณาระบุข้อมูลการดำเนินการเปลี่ยนผู้ดูแลเว็บไซต์',
             $isEmeetingRequest => 'กรุณาระบุข้อมูลการดำเนินการกำหนดหรือเปลี่ยนสิทธิ์ผู้ดูแลกรอบการประชุม',
+            $isNetworkRequest => 'กรุณาระบุรายละเอียดผลการดำเนินการ',
             default => 'กรุณาระบุข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์',
         };
         $data = $request->validate([
-            'course_id' => ($isWebsiteRequest || $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest) ? ['nullable'] : ['required', 'integer', 'min:1'],
+            'course_id' => ($isWebsiteRequest || $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest || $isNetworkRequest) ? ['nullable'] : ['required', 'integer', 'min:1'],
             'allocated_domain' => $isWebsiteRequest ? ['required', 'string', 'max:5000'] : ['nullable'],
             'execution_detail' => $requiresExecutionDetail
                 ? ['required', 'string', 'max:5000']
                 : ($isMoodleCourseRequest ? ['nullable', 'string', 'max:5000'] : ['nullable']),
+            'assigned_ip_address' => [
+                Rule::requiredIf($networkNeedsAssignedIp),
+                'nullable', 'ip',
+            ],
+            'result_file' => $networkNeedsResultFile
+                ? ['nullable', 'file', 'mimes:xlsx,csv', 'max:10240']
+                : ['nullable'],
             'notify_requester' => ['nullable', 'boolean'],
         ], [
             'execution_detail.required' => $executionDetailMessage,
+            'result_file.mimes' => 'ไฟล์ผลการดำเนินการต้องเป็น XLSX หรือ CSV เท่านั้น',
         ]);
 
-        DB::connection('course133')->transaction(function () use ($request, $id, $data) {
+        $storedResultFile = $networkNeedsResultFile && $request->hasFile('result_file')
+            ? $this->storeDraftFile($request->file('result_file'), 'network_result')
+            : null;
+        $replacedResultStorageKey = null;
+
+        try {
+        DB::connection('course133')->transaction(function () use ($request, $id, $data, $storedResultFile, &$replacedResultStorageKey) {
             $courseRequest = CourseRequest::query()->lockForUpdate()->findOrFail($id);
             abort_unless($courseRequest->status === 'COMPLETED', 409);
 
@@ -1989,6 +2625,43 @@ class PortalController extends Controller
                 $courseRequest->emeetingDetail()->update([
                     'execution_detail' => trim((string) $data['execution_detail']),
                 ]);
+            } elseif (str_starts_with((string) $courseRequest->form_type_code, 'CC-CN-')) {
+                $relation = $this->networkDetailRelation((string) $courseRequest->form_type_code);
+                $values = ['execution_detail' => trim((string) $data['execution_detail'])];
+                if (in_array($courseRequest->form_type_code, ['CC-CN-05', 'CC-CN-06'], true)
+                    && $courseRequest->{$relation}->item_mode === 'SINGLE') {
+                    $values['assigned_ip_address'] = trim((string) $data['assigned_ip_address']);
+                }
+                $courseRequest->{$relation}()->update($values);
+                if ($storedResultFile !== null) {
+                    $documentType = $this->networkResultDocumentType((string) $courseRequest->form_type_code);
+                    $resultDocument = $courseRequest->documents()
+                        ->where('document_type_code', $documentType)
+                        ->orderByDesc('uploaded_at')
+                        ->orderByDesc('document_id')
+                        ->first();
+
+                    if ($resultDocument === null) {
+                        $this->createDocument(
+                            $courseRequest,
+                            $documentType,
+                            $storedResultFile,
+                            'network_result',
+                            (int) $actor['pers_id'],
+                        );
+                    } else {
+                        $replacedResultStorageKey = $resultDocument->storage_key;
+                        $resultDocument->update([
+                            'storage_key' => $storedResultFile['network_result_path'],
+                            'original_filename' => $storedResultFile['network_result_name'],
+                            'mime_type' => $storedResultFile['network_result_mime'],
+                            'file_size_bytes' => $storedResultFile['network_result_size'],
+                            'uploaded_by_pers_id' => (int) $actor['pers_id'],
+                            'version_no' => ((int) $resultDocument->version_no) + 1,
+                            'uploaded_at' => now(),
+                        ]);
+                    }
+                }
             } else {
                 $courseRequest->moodleCourseDetail()->update([
                     'course_id' => (string) (int) $data['course_id'],
@@ -2005,6 +2678,17 @@ class PortalController extends Controller
                 );
             }
         });
+        } catch (Throwable $exception) {
+            if ($storedResultFile !== null) {
+                $this->deletePendingFile($storedResultFile, 'network_result');
+            }
+            throw $exception;
+        }
+
+        if ($replacedResultStorageKey !== null
+            && $replacedResultStorageKey !== ($storedResultFile['network_result_path'] ?? null)) {
+            Storage::disk('local')->delete($replacedResultStorageKey);
+        }
 
         return $this->actionResponse(
             $request,
@@ -2018,30 +2702,59 @@ class PortalController extends Controller
     public function review(Request $request, int $id)
     {
         $requestType = CourseRequest::query()->whereKey($id)->value('form_type_code');
+        abort_if($requestType === null, 404);
         $isWebsiteRequest = $requestType === 'CC-ITED-01';
         $isWebsiteContactChangeRequest = $requestType === 'CC-ITED-02';
         $isWebsiteStorageRequest = $requestType === 'CC-ITED-04';
         $isEmeetingRequest = $requestType === 'CC-ITED-05';
         $isMoodleCourseRequest = $requestType === 'CC-ITED-06';
-        $requiresExecutionDetail = $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest;
+        $isNetworkRequest = str_starts_with((string) $requestType, 'CC-CN-');
+        $networkRequest = $isNetworkRequest
+            ? CourseRequest::query()->with($this->networkDetailRelation((string) $requestType))->findOrFail($id)
+            : null;
+        $networkDetail = $networkRequest !== null
+            ? $networkRequest->getRelation($this->networkDetailRelation((string) $requestType))
+            : null;
+        $networkNeedsResultFile = $requestType === 'CC-CN-02'
+            || (in_array($requestType, ['CC-CN-05', 'CC-CN-06'], true)
+                && $networkDetail?->item_mode === 'BATCH');
+        $networkNeedsAssignedIp = in_array($requestType, ['CC-CN-05', 'CC-CN-06'], true)
+            && $networkDetail?->item_mode === 'SINGLE';
+        $requiresExecutionDetail = $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest || $isNetworkRequest;
         $executionDetailMessage = match (true) {
             $isWebsiteContactChangeRequest => 'กรุณาระบุข้อมูลการดำเนินการเปลี่ยนผู้ดูแลเว็บไซต์',
             $isEmeetingRequest => 'กรุณาระบุข้อมูลการดำเนินการกำหนดหรือเปลี่ยนสิทธิ์ผู้ดูแลกรอบการประชุม',
+            $isNetworkRequest => 'กรุณาระบุรายละเอียดผลการดำเนินการ',
             default => 'กรุณาระบุข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์',
         };
         $data = $request->validate([
             'decision' => ['required', Rule::in(['pass', 'reject'])],
             'reason' => 'required_if:decision,reject|nullable|string|max:3000',
-            'course_id' => ($isWebsiteRequest || $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest) ? 'nullable' : 'required_if:decision,pass|nullable|integer|min:1',
+            'course_id' => ($isWebsiteRequest || $isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest || $isNetworkRequest) ? 'nullable' : 'required_if:decision,pass|nullable|integer|min:1',
             'allocated_domain' => $isWebsiteRequest ? 'required_if:decision,pass|nullable|string' : 'nullable',
             'execution_detail' => $requiresExecutionDetail
                 ? 'required_if:decision,pass|nullable|string|max:5000'
                 : ($isMoodleCourseRequest ? 'nullable|string|max:5000' : 'nullable'),
+            'assigned_ip_address' => [
+                Rule::requiredIf(fn () => $request->input('decision') === 'pass' && $networkNeedsAssignedIp),
+                'nullable', 'ip',
+            ],
+            'result_file' => [
+                Rule::requiredIf(fn () => $request->input('decision') === 'pass' && $networkNeedsResultFile),
+                'nullable', 'file', 'mimes:xlsx,csv', 'max:10240',
+            ],
         ], [
             'execution_detail.required_if' => $executionDetailMessage,
+            'result_file.required' => 'กรุณาแนบไฟล์ผลการดำเนินการ',
+            'result_file.mimes' => 'ไฟล์ผลการดำเนินการต้องเป็น XLSX หรือ CSV เท่านั้น',
         ]);
 
-        DB::connection('course133')->transaction(function () use ($request, $id, $data) {
+        $storedResultFile = $request->input('decision') === 'pass' && $request->hasFile('result_file')
+            ? $this->storeDraftFile($request->file('result_file'), 'network_result')
+            : null;
+
+        try {
+        DB::connection('course133')->transaction(function () use ($request, $id, $data, $isNetworkRequest, $storedResultFile) {
             $courseRequest = CourseRequest::query()->lockForUpdate()->findOrFail($id);
             abort_unless($courseRequest->status === 'UNDER_OFFICER_REVIEW', 409);
 
@@ -2049,7 +2762,7 @@ class PortalController extends Controller
             $passed = $data['decision'] === 'pass';
             $status = $passed ? 'COMPLETED' : 'REJECTED';
 
-            if ($passed && ! in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
+            if ($passed && ! $isNetworkRequest && ! in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
                 $hasPriorPassedReview = $courseRequest->officerReviews()
                     ->where('decision', 'APPROVED')
                     ->exists();
@@ -2154,7 +2867,7 @@ class PortalController extends Controller
                 }
             }
 
-            if (! $passed && ! in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
+            if (! $passed && ! $isNetworkRequest && ! in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
                 $this->ensureSignedFormDocument(
                     $courseRequest->fresh($this->recordRelations()),
                     (int) $actor['pers_id'],
@@ -2187,6 +2900,23 @@ class PortalController extends Controller
                     $courseRequest->emeetingDetail()->update([
                         'execution_detail' => trim((string) $data['execution_detail']),
                     ]);
+                } elseif ($isNetworkRequest) {
+                    $relation = $this->networkDetailRelation((string) $courseRequest->form_type_code);
+                    $values = ['execution_detail' => trim((string) $data['execution_detail'])];
+                    if (in_array($courseRequest->form_type_code, ['CC-CN-05', 'CC-CN-06'], true)
+                        && $courseRequest->{$relation}->item_mode === 'SINGLE') {
+                        $values['assigned_ip_address'] = trim((string) $data['assigned_ip_address']);
+                    }
+                    $courseRequest->{$relation}()->update($values);
+                    if ($storedResultFile !== null) {
+                        $this->createDocument(
+                            $courseRequest,
+                            $this->networkResultDocumentType((string) $courseRequest->form_type_code),
+                            $storedResultFile,
+                            'network_result',
+                            (int) $actor['pers_id'],
+                        );
+                    }
                 } else {
                     $courseRequest->moodleCourseDetail()->update([
                         'course_id' => (string) (int) $data['course_id'],
@@ -2202,7 +2932,7 @@ class PortalController extends Controller
                 $courseRequest->update(['status_code' => $status]);
             }
             $this->addHistory($courseRequest, $status, $actor['pers_id'], 'OFFICER');
-            if (in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
+            if ($isNetworkRequest || in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
                 $this->ensureSignedFormDocument(
                     $courseRequest->fresh($this->recordRelations()),
                     (int) $actor['pers_id'],
@@ -2216,6 +2946,12 @@ class PortalController extends Controller
                 $this->queueNotification($courseRequest, 'REQUEST_REJECTED', $this->requesterRecipient($courseRequest), $actor);
             }
         });
+        } catch (Throwable $exception) {
+            if ($storedResultFile !== null) {
+                $this->deletePendingFile($storedResultFile, 'network_result');
+            }
+            throw $exception;
+        }
 
         return $this->actionResponse(
             $request,
@@ -2483,7 +3219,11 @@ class PortalController extends Controller
             'reject' => 'บันทึกผลไม่อนุมัติ และส่งเหตุผลให้ผู้ยื่นคำร้องแล้ว',
         };
 
-        return redirect()->route('approver.reviews')->with('success', $message);
+        return $this->actionResponse(
+            $request,
+            $message,
+            route('approver.reviews'),
+        );
     }
 
     public function courseId(Request $request, int $id)
@@ -2677,6 +3417,45 @@ class PortalController extends Controller
         return $this->generatedPdfResponse($record, $filename, false);
     }
 
+    public function networkDocument(Request $request, string $id = 'draft')
+    {
+        $record = $id === 'draft'
+            ? $this->networkDraftRecord($request)
+            : $this->documentRecord($request, $id);
+        $formType = (string) ($record['form_type_code'] ?? '');
+        abort_unless($this->networkUsesDeanReviewStep($formType), 404);
+
+        if ($request->query('preview') === '1') {
+            $requestNumber = (string) ($record['request_no'] ?? $record['number'] ?? '');
+
+            return $this->generatedPdfResponse(
+                $record,
+                $requestNumber !== '' ? $this->requestDocumentFilename($requestNumber, $formType) : $formType.'.pdf',
+                true,
+            );
+        }
+
+        $downloadUrl = route('network-requests.document.download', ['id' => $id]);
+
+        return view('portal.document', compact('record', 'downloadUrl'));
+    }
+
+    public function downloadNetworkDocument(Request $request, string $id = 'draft')
+    {
+        $record = $id === 'draft'
+            ? $this->networkDraftRecord($request)
+            : $this->documentRecord($request, $id);
+        $formType = (string) ($record['form_type_code'] ?? '');
+        abort_unless($this->networkUsesDeanReviewStep($formType), 404);
+
+        $requestNumber = (string) ($record['request_no'] ?? $record['number'] ?? '');
+        $filename = $requestNumber !== ''
+            ? $this->requestDocumentFilename($requestNumber, $formType)
+            : $formType.'.pdf';
+
+        return $this->generatedPdfResponse($record, $filename, false);
+    }
+
     public function attachment(Request $request, int $id, string $kind)
     {
         $type = match ($kind) {
@@ -2688,15 +3467,22 @@ class PortalController extends Controller
         $courseRequest = $this->findAuthorized($request, $id, $this->actor($request)['role']);
         if ($kind === 'signed'
             && in_array($courseRequest->status, ['COMPLETED', 'REJECTED', 'NOT_ENDORSED'], true)
-            && in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)) {
+            && (in_array($courseRequest->form_type_code, ['CC-ITED-01', 'CC-ITED-02', 'CC-ITED-04', 'CC-ITED-05'], true)
+                || str_starts_with((string) $courseRequest->form_type_code, 'CC-CN-'))) {
             return $this->generatedPdfResponse(
                 $this->toRecord($courseRequest),
                 $this->requestDocumentFilename($courseRequest->request_no, $courseRequest->form_type_code),
                 $request->boolean('preview'),
             );
         }
-        $documents = $courseRequest->documents()->where('document_type_code', $type);
-        if (in_array($kind, ['additional', 'roster'], true) && $request->filled('document')) {
+        $documents = $courseRequest->documents();
+        if ($kind === 'additional' && $request->filled('document')) {
+            $documents->where('document_id', $request->integer('document'))
+                ->whereNotIn('document_type_code', ['GENERATED_FORM', 'SIGNED_FORM']);
+        } else {
+            $documents->where('document_type_code', $type);
+        }
+        if ($kind === 'roster' && $request->filled('document')) {
             $documents->where('document_id', $request->integer('document'));
         }
         $document = $documents->latest('uploaded_at')->latest('document_id')->firstOrFail();
@@ -2772,8 +3558,24 @@ class PortalController extends Controller
 
     private function officerFormTypeCodes(Request $request): array
     {
+        $officerPersonId = (int) $this->actor($request)['pers_id'];
+        $testOfficerPersonIds = collect((array) config('course-workflow.notifications.test_recipients', []))
+            ->keys()
+            ->map(fn ($personId) => (int) $personId)
+            ->all();
+
+        if (app()->environment(['local', 'uat']) && in_array($officerPersonId, $testOfficerPersonIds, true)) {
+            return FormType::query()
+                ->where('is_active', 'Y')
+                ->orderBy('sort_order')
+                ->orderBy('form_type_code')
+                ->pluck('form_type_code')
+                ->map(fn ($formTypeCode) => (string) $formTypeCode)
+                ->all();
+        }
+
         return FormOfficerAssignment::query()
-            ->where('officer_pers_id', (int) $this->actor($request)['pers_id'])
+            ->where('officer_pers_id', $officerPersonId)
             ->where('is_active', 'Y')
             ->orderBy('form_type_code')
             ->pluck('form_type_code')
@@ -2786,6 +3588,51 @@ class PortalController extends Controller
         return $id === 'draft'
             ? $request->session()->get('portal.draft', [])
             : $this->toRecord($this->findAuthorized($request, (int) $id, $this->actor($request)['role']));
+    }
+
+    private function networkDraftRecord(Request $request): array
+    {
+        $draft = $request->session()->get('portal.network_draft', []);
+        $formType = (string) ($draft['form_type_code'] ?? '');
+        abort_unless($this->networkUsesDeanReviewStep($formType), 404);
+
+        $targetDepartmentId = (int) ($draft['target_dept_id'] ?? 0);
+        $principalDeanId = (int) ($draft['dean_pers_id'] ?? 0);
+        $deanIsActing = (bool) ($draft['dean_is_acting'] ?? false);
+        $deanPersonId = $deanIsActing
+            ? (int) ($draft['acting_dean_pers_id'] ?? 0)
+            : $principalDeanId;
+        $requestNumber = (string) ($draft['request_no'] ?? '');
+
+        return array_merge($draft, [
+            'number' => $requestNumber,
+            'request_no' => $requestNumber,
+            'project_name' => $this->networkFormDefinitions()[$formType]['name'],
+            'unit' => $targetDepartmentId > 0 ? $this->departmentName($targetDepartmentId) : '',
+            'subunit' => ! empty($draft['target_subdept_id'])
+                ? $this->departmentDirectory->subdepartmentName((int) $draft['target_subdept_id'])
+                : null,
+            'contact_name' => trim(($draft['contact_first'] ?? '').' '.($draft['contact_last'] ?? '')),
+            'new_admin_name' => $formType === 'CC-CN-03'
+                ? trim(($draft['group_admin_first'] ?? '').' '.($draft['group_admin_last'] ?? ''))
+                : ($draft['new_admin_name'] ?? null),
+            'new_admin_position' => $formType === 'CC-CN-03'
+                ? ($draft['group_admin_position'] ?? null)
+                : ($draft['new_admin_position'] ?? null),
+            'new_admin_email' => $formType === 'CC-CN-03'
+                ? ($draft['group_admin_email'] ?? null)
+                : ($draft['new_admin_email'] ?? null),
+            'new_admin_phone' => $formType === 'CC-CN-03'
+                ? ($draft['group_admin_phone'] ?? null)
+                : ($draft['new_admin_phone'] ?? null),
+            'dean_name' => $deanPersonId > 0 ? $this->personName($deanPersonId) : '',
+            'dean_position' => $principalDeanId > 0
+                ? $this->deanPositionName($targetDepartmentId, $principalDeanId)
+                : '',
+            'dean_is_acting' => $deanIsActing,
+            'dean_decision' => null,
+            'submitted_at' => now()->toDateString(),
+        ]);
     }
 
     private function persistRequestData(CourseRequest $courseRequest, array $data, int $requesterId, string $status): void
@@ -3031,6 +3878,10 @@ class PortalController extends Controller
 
     private function toRecord(CourseRequest $courseRequest): array
     {
+        if (str_starts_with((string) $courseRequest->form_type_code, 'CC-CN-')) {
+            $courseRequest->loadMissing('networkContact', 'networkCoordinatorContact', 'groupMailAdminContact', 'ccCn02Detail', 'ccCn03Detail', 'ccCn04Detail', 'ccCn05Detail', 'ccCn06Detail');
+            return $this->toNetworkRecord($courseRequest);
+        }
         if ($courseRequest->form_type_code === 'CC-ITED-01') {
             return $this->toWebsiteRecord($courseRequest);
         }
@@ -3182,6 +4033,102 @@ class PortalController extends Controller
             'additional_files' => $additionalFiles,
             'removed_additional_document_ids' => [],
         ];
+    }
+
+    private function toNetworkRecord(CourseRequest $courseRequest): array
+    {
+        $relation = $this->networkDetailRelation((string) $courseRequest->form_type_code);
+        $detail = $courseRequest->getRelation($relation);
+        $contact = in_array($courseRequest->form_type_code, ['CC-CN-03', 'CC-CN-04'], true)
+            ? ($courseRequest->networkCoordinatorContact ?? $courseRequest->networkContact)
+            : $courseRequest->networkContact;
+        $groupMailAdmin = in_array($courseRequest->form_type_code, ['CC-CN-03', 'CC-CN-04'], true)
+            ? ($courseRequest->groupMailAdminContact ?? $courseRequest->networkContact)
+            : null;
+        $latestReview = $courseRequest->officerReviews->sortByDesc('reviewed_at')->first();
+        $latestDeanReview = $courseRequest->deanReviews->sortByDesc('decided_at')->first();
+        $latestHistory = $courseRequest->histories
+            ->sortByDesc(fn ($history) => sprintf('%s-%020d', $history->changed_at?->format('Y-m-d H:i:s.u'), $history->history_id))
+            ->first();
+        $reason = match ($courseRequest->status) {
+            'NOT_ENDORSED' => $latestDeanReview?->comment,
+            'REJECTED' => $latestReview?->rejection_reason,
+            default => null,
+        };
+        $signed = $courseRequest->documents->where('document_type', 'SIGNED_FORM')->sortByDesc('uploaded_at')->first();
+        $networkDocumentTypes = [
+            'CN02_ACCOUNT_LIST', 'CN02_OFFICER_RESULT',
+            'CN05_DEVICE_LIST', 'CN05_OFFICER_RESULT',
+            'CN06_SERVER_LIST', 'CN06_OFFICER_RESULT',
+            'ADDITIONAL_DOCUMENT',
+        ];
+        $additionalFiles = $courseRequest->documents
+            ->whereIn('document_type', $networkDocumentTypes)
+            ->sortBy('uploaded_at')
+            ->map(fn ($document) => [
+                'document_id' => $document->document_id,
+                'document_type_code' => $document->document_type,
+                'additional_path' => $document->storage_key,
+                'additional_name' => $document->original_filename,
+                'additional_mime' => $document->mime_type,
+                'additional_size' => $document->file_size_bytes,
+                'additional_pending' => false,
+            ])->values()->all();
+        $completionNotification = $courseRequest->notifications
+            ->where('notification_type', 'REQUEST_COMPLETED_REQUESTER')
+            ->sortByDesc('notification_id')
+            ->first();
+
+        return array_merge($detail?->toArray() ?? [], [
+            'id' => $courseRequest->request_id,
+            'number' => $courseRequest->request_no,
+            'request_no' => $courseRequest->request_no,
+            'form_type_code' => $courseRequest->form_type_code,
+            'project_name' => $this->networkDisplayTitle($courseRequest, $detail),
+            'requester' => $this->personName((int) $courseRequest->requester_pers_id),
+            'proposer' => $contact?->full_name ?: $this->personName((int) $courseRequest->requester_pers_id),
+            'requester_unit' => $this->personDepartmentName((int) $courseRequest->requester_pers_id),
+            'target_dept_id' => $courseRequest->target_dept_id,
+            'unit' => $this->departmentName((int) $courseRequest->target_dept_id),
+            'target_subdept_id' => $courseRequest->target_subdept_id,
+            'subunit' => $courseRequest->target_subdept_id
+                ? $this->departmentDirectory->subdepartmentName((int) $courseRequest->target_subdept_id)
+                : null,
+            'contact_name' => $contact?->full_name,
+            'contact_position' => $contact?->position_name,
+            'contact_email' => $contact?->email,
+            'contact_phone' => $contact?->phone,
+            'new_admin_name' => $groupMailAdmin?->full_name,
+            'new_admin_position' => $groupMailAdmin?->position_name,
+            'new_admin_email' => $groupMailAdmin?->email,
+            'new_admin_phone' => $groupMailAdmin?->phone,
+            'status' => $courseRequest->status,
+            'submitted_at' => $courseRequest->submitted_at?->toDateString(),
+            'completed_at' => $courseRequest->completed_at?->toDateTimeString(),
+            'dean_name' => $this->personName((int) $courseRequest->dean_pers_id),
+            'dean_position' => $this->requestDeanPosition($courseRequest),
+            'dean_is_acting' => (bool) $courseRequest->dean_is_acting,
+            'dean_decision' => $latestDeanReview?->decision,
+            'dean_decided_date' => $this->thaiBuddhistDate($latestDeanReview?->decided_at),
+            'dean_decided_time' => $latestDeanReview?->decided_at?->format('H:i'),
+            'officer_decision' => $latestReview?->decision,
+            'officer_name' => $latestReview ? $this->personName((int) $latestReview->officer_pers_id) : null,
+            'officer_reviewed_at' => $this->thaiBuddhistDate($latestReview?->reviewed_at),
+            'decision_source' => $latestHistory?->change_source,
+            'change_purpose' => $courseRequest->form_type_code === 'CC-CN-04' ? $detail?->reason : null,
+            'reason' => $reason,
+            'execution_detail' => $detail?->execution_detail,
+            'signed_path' => $signed?->storage_key,
+            'document_name' => $this->requestDocumentFilename($courseRequest->request_no, $courseRequest->form_type_code),
+            'signed_name' => $signed ? $this->requestDocumentFilename($courseRequest->request_no, $courseRequest->form_type_code) : null,
+            'additional_files' => $additionalFiles,
+            'requires_student_roster' => false,
+            'has_student_roster' => false,
+            'student_roster_acknowledged' => false,
+            'student_roster_reopen_requested' => false,
+            'student_roster_needs_officer_attention' => false,
+            'completion_notification_id' => $completionNotification?->notification_id,
+        ]);
     }
 
     private function toWebsiteRecord(CourseRequest $courseRequest): array
@@ -3940,6 +4887,38 @@ class PortalController extends Controller
         ]] : [];
     }
 
+    private function migrateDeviceListDraftToAdditionalFiles(array $data): array
+    {
+        if (empty($data['network_path'])) {
+            return $data;
+        }
+
+        $additionalFiles = $this->draftAdditionalFiles($data);
+        $networkPath = $data['network_path'];
+        if (! collect($additionalFiles)->contains(
+            fn (array $file) => ($file['additional_path'] ?? null) === $networkPath
+        )) {
+            $additionalFiles[] = [
+                'additional_path' => $networkPath,
+                'additional_name' => $data['network_name'] ?? (($data['form_type_code'] ?? null) === 'CC-CN-06' ? 'ไฟล์รายการเครื่องแม่ข่าย' : 'ไฟล์รายการอุปกรณ์'),
+                'additional_mime' => $data['network_mime'] ?? 'application/octet-stream',
+                'additional_size' => $data['network_size'] ?? 0,
+                'additional_pending' => $data['network_pending'] ?? false,
+                'additional_is_network_list' => true,
+            ];
+        }
+        foreach ($additionalFiles as &$file) {
+            $file['additional_is_network_list'] = ($file['additional_path'] ?? null) === $networkPath;
+        }
+        unset($file);
+        $data['additional_files'] = $additionalFiles;
+        foreach (['network_path', 'network_name', 'network_mime', 'network_size', 'network_pending'] as $key) {
+            unset($data[$key]);
+        }
+
+        return $data;
+    }
+
     private function isStudentRosterFile(array $file): bool
     {
         $extension = Str::lower(pathinfo((string) ($file['additional_name'] ?? ''), PATHINFO_EXTENSION));
@@ -3979,6 +4958,361 @@ class PortalController extends Controller
         } while (CourseRequest::query()->where('request_no', $number)->exists());
 
         return $number;
+    }
+
+    /** @return array<string, array{name: string, short_name: string}> */
+    private function networkFormDefinitions(): array
+    {
+        return [
+            'CC-CN-02' => ['name' => 'แบบฟอร์มขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)', 'short_name' => 'ขอบัญชี Internet ID'],
+            'CC-CN-03' => ['name' => 'แบบฟอร์มขอใช้งาน Group mail', 'short_name' => 'ขอใช้งาน Group mail'],
+            'CC-CN-04' => ['name' => 'แบบฟอร์มขอเปลี่ยนแปลงการใช้งาน Group mail', 'short_name' => 'เปลี่ยนแปลง Group mail'],
+            'CC-CN-05' => ['name' => 'แบบฟอร์มขอ IP Address สำหรับอุปกรณ์ไอที', 'short_name' => 'ขอ IP Address สำหรับอุปกรณ์'],
+            'CC-CN-06' => ['name' => 'แบบฟอร์มขอ IP Address สำหรับเครื่องคอมพิวเตอร์แม่ข่าย', 'short_name' => 'ขอ IP Address สำหรับ Server'],
+        ];
+    }
+
+    private function networkUsesDeanReviewStep(string $formType): bool
+    {
+        return in_array($formType, ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'], true);
+    }
+
+    private function networkDetailRules(string $formType, bool $requireListFile): array
+    {
+        $macAddressRules = ['required_if:item_mode,SINGLE', 'nullable', 'regex:/^([0-9A-F]{2}[:-]){5}[0-9A-F]{2}$/i'];
+
+        return match ($formType) {
+            'CC-CN-02' => [
+                'purpose' => ['required', 'string', 'max:5000'],
+                'account_count' => ['required', 'integer', 'min:1', 'max:100000'],
+                'service_starts_on' => ['required', 'date', 'after_or_equal:today'],
+                'service_ends_on' => ['required', 'date', 'after:service_starts_on'],
+                'list_file' => [$requireListFile ? 'required' : 'nullable', 'file', 'mimes:xlsx,csv', 'max:10240'],
+            ],
+            'CC-CN-03' => [
+                'purpose' => ['required', 'string', 'max:5000'],
+                'group_mail_local_part' => ['required', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
+                'service_starts_on' => ['required', 'date', 'after_or_equal:today'],
+                'service_ends_on' => ['nullable', 'date', 'after:service_starts_on'],
+            ],
+            'CC-CN-04' => [
+                'change_type' => ['required', Rule::in(['RENAME', 'CHANGE_ADMIN', 'CANCEL'])],
+                'current_group_mail' => ['required_if:change_type,RENAME,CANCEL', 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
+                'new_group_mail' => ['required_if:change_type,RENAME', 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
+                'new_admin_first' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:100'],
+                'new_admin_last' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:100'],
+                'new_admin_position' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:200'],
+                'new_admin_email' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'email', 'max:254', 'regex:/@g\.swu\.ac\.th$/i'],
+                'new_admin_phone' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:50'],
+                'reason' => ['required', 'string', 'max:5000'],
+            ],
+            'CC-CN-05' => [
+                'item_mode' => ['required', Rule::in(['SINGLE', 'BATCH'])],
+                'item_count' => ['required', 'integer', 'min:1', 'max:100000'],
+                'purpose_code' => ['required_if:item_mode,SINGLE', 'nullable', Rule::in(['SWITCH', 'PRINTER', 'CCTV', 'FINGER_SCANNER', 'PROJECTOR', 'UPS', 'OTHER'])],
+                'purpose_other' => ['required_if:purpose_code,OTHER', 'nullable', 'string', 'max:500'],
+                'device_brand' => ['required_if:item_mode,SINGLE', 'nullable', 'string', 'max:200'],
+                'mac_address' => $macAddressRules,
+                'location' => ['required_if:item_mode,SINGLE', 'nullable', 'string', 'max:500'],
+                'list_file' => [$requireListFile ? 'required_if:item_mode,BATCH' : 'nullable', 'prohibited_if:item_mode,SINGLE', 'file', 'mimes:xlsx,csv', 'max:10240'],
+            ],
+            'CC-CN-06' => [
+                'item_mode' => ['required', Rule::in(['SINGLE', 'BATCH'])],
+                'item_count' => ['required', 'integer', 'min:1', 'max:100000'],
+                'purpose' => ['required', 'string', 'max:5000'],
+                'server_brand' => ['required_if:item_mode,SINGLE', 'nullable', 'string', 'max:200'],
+                'mac_address' => $macAddressRules,
+                'location' => ['required_if:item_mode,SINGLE', 'nullable', 'string', 'max:500'],
+                'bypass_ipass_required' => ['required_if:item_mode,SINGLE', 'nullable', 'boolean'],
+                'bypass_ipass_reason' => ['exclude_if:item_mode,BATCH', 'required_if:bypass_ipass_required,1', 'nullable', 'string', 'max:5000'],
+                'domain_url' => ['nullable', 'string', 'max:500'],
+                'public_ip_required' => ['required_if:item_mode,SINGLE', 'nullable', 'boolean'],
+                'tcp_port' => ['nullable', 'integer', 'between:1,65535', 'required_without_all:udp_port'],
+                'udp_port' => ['nullable', 'integer', 'between:1,65535', 'required_without_all:tcp_port'],
+                'list_file' => [$requireListFile ? 'required_if:item_mode,BATCH' : 'nullable', 'prohibited_if:item_mode,SINGLE', 'file', 'mimes:xlsx,csv', 'max:10240'],
+            ],
+        };
+    }
+
+    private function networkValidationMessages(): array
+    {
+        return [
+            'list_file.required' => 'กรุณาแนบไฟล์รายการ',
+            'list_file.required_if' => 'กรุณาแนบไฟล์เมื่อมีมากกว่า 1 รายการ',
+            'list_file.mimes' => 'ไฟล์รายการต้องเป็น XLSX หรือ CSV เท่านั้น',
+            'service_starts_on.after_or_equal' => 'วันที่เริ่มใช้งานต้องเป็นวันปัจจุบันหรือวันถัดไป',
+            'service_ends_on.after' => 'วันที่สิ้นสุดต้องเป็นหลังจากวันที่เริ่มใช้งาน',
+            'dean_pers_id.required' => 'กรุณาเลือกคณบดี ผู้อำนวยการ หรือหัวหน้าส่วนงาน',
+            'dean_pers_id.in' => 'ผู้รับรองที่เลือกไม่ได้อยู่ในรายชื่อปัจจุบันของส่วนงาน',
+            'mac_address.regex' => 'กรุณาระบุ MAC Address ในรูปแบบ 00:11:22:33:44:55',
+            'contact_email.regex' => 'กรุณาใช้อีเมลมหาวิทยาลัยตามที่แบบฟอร์มกำหนด',
+        ];
+    }
+
+    private function mergeNetworkAdditionalFiles(
+        Request $request,
+        array $existing,
+        array $validated,
+        bool $requireNetworkList = false,
+        string $networkListDescription = 'ไฟล์รายชื่อผู้ขอบัญชี',
+        string $missingNetworkListMessage = 'กรุณาดาวน์โหลด template รายชื่อ และแนบข้อมูลรายชื่อขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)',
+        string $unselectedNetworkListMessage = 'กรุณาเลือกไฟล์ Excel หรือ CSV หนึ่งไฟล์เป็นไฟล์รายชื่อผู้ขอบัญชี',
+        bool $allowNetworkList = true,
+    ): array
+    {
+        $additionalFiles = $this->draftAdditionalFiles($existing);
+        $removeAdditional = array_map('intval', $validated['remove_additional'] ?? []);
+        $selection = $allowNetworkList ? ($validated['network_list_file'] ?? null) : null;
+        $selectedExisting = $allowNetworkList ? collect($additionalFiles)->firstWhere('additional_is_network_list', true) : null;
+        $selectedPath = $selectedExisting['additional_path'] ?? null;
+
+        if (is_string($selection) && str_starts_with($selection, 'existing:')) {
+            $selectedIndex = (int) Str::after($selection, 'existing:');
+            $selectedFile = $additionalFiles[$selectedIndex] ?? null;
+            if ($selectedFile === null
+                || in_array($selectedIndex, $removeAdditional, true)
+                || ! $this->isStudentRosterFile($selectedFile)) {
+                throw ValidationException::withMessages([
+                    'network_list_file' => 'กรุณาเลือกไฟล์ Excel หรือ CSV ที่ยังแนบอยู่เป็น'.$networkListDescription,
+                ]);
+            }
+            $selectedPath = $selectedFile['additional_path'] ?? null;
+        }
+
+        $pendingFilesToDelete = [];
+        rsort($removeAdditional);
+        foreach (array_unique($removeAdditional) as $index) {
+            if (! isset($additionalFiles[$index])) {
+                continue;
+            }
+            if (($additionalFiles[$index]['additional_pending'] ?? false) === true) {
+                $pendingFilesToDelete[] = $additionalFiles[$index];
+            }
+            if (($additionalFiles[$index]['additional_path'] ?? null) === $selectedPath) {
+                $selectedPath = null;
+            }
+            unset($additionalFiles[$index]);
+        }
+        $additionalFiles = array_values($additionalFiles);
+
+        $incoming = array_values(array_filter((array) $request->file('additional_documents', [])));
+        if (count($additionalFiles) + count($incoming) > 5) {
+            throw ValidationException::withMessages([
+                'additional_documents' => 'อัปโหลดเอกสารเพิ่มเติมได้ไม่เกิน 5 ไฟล์',
+            ]);
+        }
+
+        $selectedNewIndex = null;
+        if (is_string($selection) && str_starts_with($selection, 'new:')) {
+            $selectedNewIndex = (int) Str::after($selection, 'new:');
+            $selectedUpload = $incoming[$selectedNewIndex] ?? null;
+            if ($selectedUpload === null || ! $this->isStudentRosterFile([
+                'additional_name' => $selectedUpload->getClientOriginalName(),
+            ])) {
+                throw ValidationException::withMessages([
+                    'network_list_file' => 'กรุณาเลือกไฟล์ Excel หรือ CSV เป็น'.$networkListDescription,
+                ]);
+            }
+        }
+
+        foreach ($pendingFilesToDelete as $file) {
+            $this->deletePendingFile($file, 'additional');
+        }
+        foreach ($incoming as $index => $file) {
+            $stored = $this->storeDraftFile($file, 'additional');
+            $additionalFiles[] = $stored;
+            if ($index === $selectedNewIndex) {
+                $selectedPath = $stored['additional_path'];
+            }
+        }
+
+        foreach ($additionalFiles as &$file) {
+            $file['additional_is_network_list'] = $selectedPath !== null && ($file['additional_path'] ?? null) === $selectedPath;
+        }
+        unset($file);
+        $existing['additional_files'] = $additionalFiles;
+
+        if (! $allowNetworkList && ! empty($validated['network_list_file'])) {
+            if ($request->hasSession()) {
+                $request->session()->put('portal.network_draft', $existing);
+            }
+            throw ValidationException::withMessages([
+                'network_list_file' => 'หากต้องการใช้ไฟล์นี้เป็น'.Str::after($networkListDescription, 'ไฟล์').' กรุณาเปลี่ยนรูปแบบคำร้องเป็น ‘มากกว่า 1 รายการ’',
+            ]);
+        }
+
+        if ($requireNetworkList && $selection === null && $selectedPath === null) {
+            if ($request->hasSession()) {
+                $request->session()->put('portal.network_draft', $existing);
+            }
+
+            $hasRosterFile = collect($additionalFiles)->contains(
+                fn (array $file) => $this->isStudentRosterFile($file)
+            );
+            throw ValidationException::withMessages([
+                'network_list_file' => $hasRosterFile
+                    ? $unselectedNetworkListMessage
+                    : $missingNetworkListMessage,
+            ]);
+        }
+
+        return $existing;
+    }
+
+    private function validateNetworkItemMode(string $formType, array $data): void
+    {
+        if (! in_array($formType, ['CC-CN-05', 'CC-CN-06'], true)) {
+            return;
+        }
+
+        $expectedMode = (int) $data['item_count'] === 1 ? 'SINGLE' : 'BATCH';
+        if ($data['item_mode'] !== $expectedMode) {
+            throw ValidationException::withMessages([
+                'item_count' => 'กรุณาเลือกกรอกข้อมูล 1 รายการ หรืออัปโหลดไฟล์หลายรายการให้ตรงกับจำนวนรายการ',
+            ]);
+        }
+    }
+
+    private function deriveDeviceItemCount(Request $request, string $formType, array $existing): void
+    {
+        if (! in_array($formType, ['CC-CN-05', 'CC-CN-06'], true) || ! $request->has('item_mode')) {
+            return;
+        }
+
+        $itemMode = (string) $request->input('item_mode');
+        if ($itemMode === 'SINGLE') {
+            $request->merge(['item_count' => 1]);
+
+            return;
+        }
+
+        if ($itemMode === 'BATCH') {
+            $existingCount = ($existing['item_mode'] ?? null) === 'BATCH'
+                ? (int) ($existing['item_count'] ?? 0)
+                : 0;
+            $request->merge(['item_count' => $existingCount > 1 ? $existingCount : 2]);
+        }
+    }
+
+    private function networkDetailRelation(string $formType): string
+    {
+        return match ($formType) {
+            'CC-CN-02' => 'ccCn02Detail',
+            'CC-CN-03' => 'ccCn03Detail',
+            'CC-CN-04' => 'ccCn04Detail',
+            'CC-CN-05' => 'ccCn05Detail',
+            'CC-CN-06' => 'ccCn06Detail',
+            default => throw new \InvalidArgumentException("Unsupported network form {$formType}."),
+        };
+    }
+
+    private function networkDisplayTitle(CourseRequest $courseRequest, mixed $detail): string
+    {
+        if ($courseRequest->form_type_code === 'CC-CN-03') {
+            $groupMailLocalPart = strtolower(trim((string) ($detail?->group_mail_local_part ?? '')));
+
+            if ($groupMailLocalPart !== '') {
+                return 'ขอใช้งาน Group mail-'.$groupMailLocalPart;
+            }
+        }
+        if ($courseRequest->form_type_code === 'CC-CN-04') {
+            return match ($detail?->change_type) {
+                'RENAME' => 'เปลี่ยนชื่อ Group mail',
+                'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail',
+                'CANCEL' => 'ยกเลิก Group mail',
+                default => (string) $courseRequest->request_title,
+            };
+        }
+
+        return (string) $courseRequest->request_title;
+    }
+
+    /** @param array<string, mixed> $data @return array<string, mixed> */
+    private function networkDetailPayload(string $formType, array $data): array
+    {
+        return match ($formType) {
+            'CC-CN-02' => [
+                'purpose' => trim($data['purpose']),
+                'account_count' => (int) $data['account_count'],
+                'service_starts_on' => $data['service_starts_on'],
+                'service_ends_on' => $data['service_ends_on'],
+            ],
+            'CC-CN-03' => [
+                'purpose' => trim($data['purpose']),
+                'group_mail_local_part' => strtolower(trim($data['group_mail_local_part'])),
+                'service_starts_on' => $data['service_starts_on'],
+                'service_ends_on' => $data['service_ends_on'] ?? null,
+            ],
+            'CC-CN-04' => [
+                'change_type' => $data['change_type'],
+                'current_group_mail' => $data['change_type'] === 'CHANGE_ADMIN'
+                    ? null
+                    : strtolower(trim($data['current_group_mail'])),
+                'new_group_mail' => $data['change_type'] === 'RENAME' && filled($data['new_group_mail'] ?? null)
+                    ? strtolower(trim($data['new_group_mail']))
+                    : null,
+                'reason' => trim($data['reason']),
+            ],
+            'CC-CN-05' => [
+                'item_mode' => $data['item_mode'],
+                'item_count' => (int) $data['item_count'],
+                'purpose_code' => $data['item_mode'] === 'SINGLE' ? $data['purpose_code'] : null,
+                'purpose_other' => $data['item_mode'] === 'SINGLE' && filled($data['purpose_other'] ?? null) ? trim($data['purpose_other']) : null,
+                'device_brand' => $data['item_mode'] === 'SINGLE' ? trim($data['device_brand']) : null,
+                'mac_address' => $data['item_mode'] === 'SINGLE' ? strtoupper(str_replace('-', ':', trim($data['mac_address']))) : null,
+                'location' => $data['item_mode'] === 'SINGLE' ? trim($data['location']) : null,
+            ],
+            'CC-CN-06' => [
+                'item_mode' => $data['item_mode'],
+                'item_count' => (int) $data['item_count'],
+                'purpose' => trim($data['purpose']),
+                'server_brand' => $data['item_mode'] === 'SINGLE' ? trim($data['server_brand']) : null,
+                'mac_address' => $data['item_mode'] === 'SINGLE' ? strtoupper(str_replace('-', ':', trim($data['mac_address']))) : null,
+                'location' => $data['item_mode'] === 'SINGLE' ? trim($data['location']) : null,
+                'bypass_ipass_required' => $data['item_mode'] === 'SINGLE' ? (bool) $data['bypass_ipass_required'] : null,
+                'bypass_ipass_reason' => $data['item_mode'] === 'SINGLE' && filled($data['bypass_ipass_reason'] ?? null) ? trim($data['bypass_ipass_reason']) : null,
+                'domain_url' => $data['item_mode'] === 'SINGLE' && filled($data['domain_url'] ?? null) ? trim($data['domain_url']) : null,
+                'public_ip_required' => $data['item_mode'] === 'SINGLE' ? (bool) $data['public_ip_required'] : null,
+                'tcp_port' => $data['item_mode'] === 'SINGLE' && filled($data['tcp_port'] ?? null) ? (int) $data['tcp_port'] : null,
+                'udp_port' => $data['item_mode'] === 'SINGLE' && filled($data['udp_port'] ?? null) ? (int) $data['udp_port'] : null,
+            ],
+        };
+    }
+
+    /** @param array<string, mixed> $data */
+    private function networkRequestTitle(string $formType, array $data): string
+    {
+        return match ($formType) {
+            'CC-CN-02' => 'ขอบัญชี Internet ID จำนวน '.(int) $data['account_count'].' ราย',
+            'CC-CN-03' => strtolower(trim($data['group_mail_local_part'])).'@g.swu.ac.th',
+            'CC-CN-04' => $data['change_type'] === 'CHANGE_ADMIN'
+                ? 'เปลี่ยนผู้ดูแล Group mail'
+                : 'เปลี่ยนแปลง '.strtolower(trim($data['current_group_mail'])).'@g.swu.ac.th',
+            'CC-CN-05' => $data['item_mode'] === 'BATCH'
+                ? 'ขอ IP Address สำหรับอุปกรณ์ไอทีหลายรายการ'
+                : 'ขอ IP Address สำหรับอุปกรณ์ไอที 1 รายการ',
+            'CC-CN-06' => 'ขอ IP Address สำหรับเครื่องแม่ข่าย จำนวน '.(int) $data['item_count'].' รายการ',
+        };
+    }
+
+    private function networkInputDocumentType(string $formType): string
+    {
+        return match ($formType) {
+            'CC-CN-02' => 'CN02_ACCOUNT_LIST',
+            'CC-CN-05' => 'CN05_DEVICE_LIST',
+            'CC-CN-06' => 'CN06_SERVER_LIST',
+            default => throw new \InvalidArgumentException("Form {$formType} does not accept a list file."),
+        };
+    }
+
+    private function networkResultDocumentType(string $formType): string
+    {
+        return match ($formType) {
+            'CC-CN-02' => 'CN02_OFFICER_RESULT',
+            'CC-CN-05' => 'CN05_OFFICER_RESULT',
+            'CC-CN-06' => 'CN06_OFFICER_RESULT',
+            default => throw new \InvalidArgumentException("Form {$formType} does not accept a result file."),
+        };
     }
 
     private function requestDocumentFilename(string $requestNumber, string $formTypeCode = 'CC-ITED-06'): string

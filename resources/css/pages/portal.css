@@ -322,6 +322,10 @@
         cursor: pointer;
     }
 
+    [data-network-single-item-field] .radio-options label:has(input:disabled) {
+        cursor: not-allowed;
+    }
+
     .radio-options input {
         flex-shrink: 0;
         width: 18px;

@@ -8,6 +8,11 @@ use App\Models\ServicePortal\CcIted02RequestDetail;
 use App\Models\ServicePortal\CcIted04RequestDetail;
 use App\Models\ServicePortal\EmeetingRequestDetail;
 use App\Models\ServicePortal\WebsiteRequestDetail;
+use App\Models\ServicePortal\CcCn02RequestDetail;
+use App\Models\ServicePortal\CcCn03RequestDetail;
+use App\Models\ServicePortal\CcCn04RequestDetail;
+use App\Models\ServicePortal\CcCn05RequestDetail;
+use App\Models\ServicePortal\CcCn06RequestDetail;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -94,6 +99,53 @@ class CourseRequest extends Course133Model
         return $this->hasOne(RequestContact::class, 'request_id')
             ->where('contact_role_code', 'COORDINATOR')
             ->where('is_primary', true);
+    }
+
+    public function networkContact(): HasOne
+    {
+        return $this->hasOne(RequestContact::class, 'request_id')
+            ->whereIn('contact_role_code', ['NETWORK_COORDINATOR', 'GROUP_MAIL_ADMIN'])
+            ->orderByRaw("CASE WHEN contact_role_code = 'NETWORK_COORDINATOR' THEN 0 ELSE 1 END")
+            ->where('is_primary', true);
+    }
+
+    public function networkCoordinatorContact(): HasOne
+    {
+        return $this->hasOne(RequestContact::class, 'request_id')
+            ->where('contact_role_code', 'NETWORK_COORDINATOR')
+            ->where('is_primary', true);
+    }
+
+    public function groupMailAdminContact(): HasOne
+    {
+        return $this->hasOne(RequestContact::class, 'request_id')
+            ->where('contact_role_code', 'GROUP_MAIL_ADMIN')
+            ->where('is_primary', true);
+    }
+
+    public function ccCn02Detail(): HasOne
+    {
+        return $this->hasOne(CcCn02RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn03Detail(): HasOne
+    {
+        return $this->hasOne(CcCn03RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn04Detail(): HasOne
+    {
+        return $this->hasOne(CcCn04RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn05Detail(): HasOne
+    {
+        return $this->hasOne(CcCn05RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn06Detail(): HasOne
+    {
+        return $this->hasOne(CcCn06RequestDetail::class, 'request_id');
     }
 
     public function instructors(): HasMany

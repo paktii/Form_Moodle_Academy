@@ -25,6 +25,8 @@ Migration `2026_10_22_000000_create_service_portal_schema.php` สร้าง s
 
 Schema ใหม่นี้ประกอบด้วย Master, คำร้องกลาง, ผู้ติดต่อ, เอกสาร, ผลรับรอง, ผลดำเนินการของเจ้าหน้าที่, ประวัติสถานะ, notification outbox และตารางรายละเอียดของเว็บไซต์ e-Meeting และ Moodle Academy ตาม Data Dictionary ที่ `database/design/service-request-data-dictionary-th.md`
 
+Migration `2026_11_16_000000_add_cc_cn_service_forms.php` เพิ่มแบบฟอร์ม `CC-CN-02` ถึง `CC-CN-06` โดยใช้ตาราง workflow กลางเดิมและเพิ่มเฉพาะ detail table 5 ตาราง รายละเอียดอยู่ที่ `database/design/cc-cn-service-forms-erd-and-data-dictionary-th.md`
+
 คอลัมน์ `is_active` ใน schema `service_portal` ใช้ `char(1)` และรับเฉพาะ `Y` หรือ `N` Migration จะ seed แบบฟอร์ม `CC-ITED-01`, `CC-ITED-02`, `CC-ITED-04`, `CC-ITED-05`, `CC-ITED-06` รวมทั้งสถานะและ Master ที่เกี่ยวข้อง
 
 Migration มี guard แยกสำหรับ `service_portal` และจะหยุดโดยไม่เขียนทับหากพบตารางใด ๆ อยู่ใน schema นี้แล้ว

@@ -77,8 +77,31 @@
                 </div>
             </div>
 
-            <div class="admin-form-grid">
-                @foreach($formTypes as $formType)
+            <div class="admin-form-grid" data-admin-form-grid>
+                @php
+                    $formTypeGroups = collect($formTypes)->groupBy(
+                        fn ($formType) => str_starts_with($formType->form_type_code, 'CC-CN-') ? 'CC-CN' : 'CC-ITED'
+                    );
+                    $formGroupLabels = [
+                        'CC-ITED' => 'บริการเทคโนโลยีสารสนเทศ',
+                        'CC-CN' => 'บริการเครือข่าย',
+                    ];
+                @endphp
+                @foreach($formTypeGroups as $formGroup => $groupFormTypes)
+                @php
+                    $formGroupId = 'admin-form-group-'.strtolower(str_replace('-', '', $formGroup));
+                    $isFormGroupExpanded = $loop->first;
+                @endphp
+                <section @class(['admin-form-group', 'is-expanded' => $isFormGroupExpanded]) data-admin-form-group data-form-group="{{ $formGroup }}">
+                    <h4 class="admin-form-group__title">
+                        <button type="button" class="admin-form-group__toggle" aria-expanded="{{ $isFormGroupExpanded ? 'true' : 'false' }}" aria-controls="{{ $formGroupId }}" data-admin-form-group-toggle>
+                            <span class="admin-form-group__title-copy"><strong>{{ $formGroup }}</strong><span> · {{ $formGroupLabels[$formGroup] }}</span></span>
+                            <span class="admin-form-group__chevron" aria-hidden="true"></span>
+                        </button>
+                    </h4>
+                    <div id="{{ $formGroupId }}" class="admin-form-group__panel" aria-hidden="{{ $isFormGroupExpanded ? 'false' : 'true' }}" @if(! $isFormGroupExpanded) inert @endif data-admin-form-group-panel>
+                    <div class="admin-form-group__cards">
+                @foreach($groupFormTypes as $formType)
                 @php
                     $heads = $headAssignments->get($formType->form_type_code, collect());
                     $officers = $officerAssignments->get($formType->form_type_code, collect());
@@ -91,7 +114,7 @@
                         default => $formType->short_name_th ?: $formType->form_name_th,
                     };
                 @endphp
-                <details class="admin-form-card">
+                <details class="admin-form-card" data-admin-form-card data-form-group="{{ $formGroup }}">
                     <summary class="admin-form-card__header">
                         <span class="admin-form-card__title">
                             <span>{{ $formType->form_type_code }}</span>
@@ -157,6 +180,10 @@
                     </div>
                     </div>
                 </details>
+                @endforeach
+                    </div>
+                    </div>
+                </section>
                 @endforeach
             </div>
         </section>

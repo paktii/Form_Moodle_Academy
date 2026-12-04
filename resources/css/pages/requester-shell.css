@@ -72,8 +72,83 @@
 
     .requester-sidebar__forms {
         display: grid;
-        gap: 2px;
+        gap: 8px;
         margin-top: 8px;
+    }
+
+    .requester-sidebar__group + .requester-sidebar__group {
+        border-top: 1px solid #e4e7ec;
+        padding-top: 8px;
+    }
+
+    .requester-sidebar__group-title {
+        margin: 0;
+    }
+
+    .requester-sidebar__group-toggle {
+        display: flex;
+        width: 100%;
+        min-height: 38px;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border: 0;
+        border-radius: 4px;
+        background: transparent;
+        padding: 8px 12px;
+        color: #667085;
+        cursor: pointer;
+    }
+
+    .requester-sidebar__group-toggle:hover {
+        background: #f8fafc;
+        color: #344054;
+    }
+
+    .requester-sidebar__group-toggle:focus-visible {
+        outline: 2px solid var(--portal-navy);
+        outline-offset: 2px;
+    }
+
+    .requester-sidebar__group-title-copy {
+        min-width: 0;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.4;
+        text-align: left;
+        overflow-wrap: anywhere;
+    }
+
+    .requester-sidebar__group-title-copy strong {
+        color: var(--portal-navy);
+        font-weight: 700;
+    }
+
+    .requester-sidebar__group-chevron {
+        width: 8px;
+        height: 8px;
+        flex: none;
+        border-right: 2px solid currentcolor;
+        border-bottom: 2px solid currentcolor;
+        transform: rotate(45deg);
+        transition: transform 600ms cubic-bezier(.4, 0, .2, 1);
+    }
+
+    .requester-sidebar__group.is-expanded .requester-sidebar__group-chevron {
+        transform: rotate(225deg);
+    }
+
+    .requester-sidebar__group-panel {
+        overflow: hidden;
+    }
+
+    .requester-sidebar__group-panel[aria-hidden='true'] {
+        display: none;
+    }
+
+    .requester-sidebar__group-items {
+        display: grid;
+        gap: 2px;
     }
 
     .requester-sidebar__item {
@@ -127,6 +202,10 @@
         font-size: 14px;
         font-weight: 600;
         overflow-wrap: anywhere;
+    }
+
+    .requester-sidebar__name-suffix {
+        display: block;
     }
 
     .requester-sidebar__item--form {
@@ -419,6 +498,14 @@
 
     @media (max-width: 1024px),
         (min-width: 1025px) and (max-width: 1400px) and (hover: none) and (pointer: coarse) {
+        .requester-sidebar__name-suffix--emeeting {
+            display: inline;
+        }
+
+        .requester-sidebar__responsive-name-suffix {
+            display: block;
+        }
+
         html.has-requester-sidebar {
             overflow: hidden;
         }

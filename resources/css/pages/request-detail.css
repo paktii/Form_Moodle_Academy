@@ -130,6 +130,7 @@
         max-width: 1186px;
         margin: auto;
         padding: 46px 36px 64px;
+        font-family: 'Sarabun', ui-sans-serif, system-ui, sans-serif;
     }
 
     .dean-review-card {
@@ -408,6 +409,27 @@
         font-weight: 600;
     }
 
+    .requester-detail .officer-result-section__heading h3 {
+        margin: 0;
+        font-size: 16px;
+    }
+
+    .requester-detail .officer-result-card {
+        grid-auto-rows: auto;
+    }
+
+    .requester-detail .officer-result-card__detail {
+        align-items: flex-start;
+    }
+
+    .requester-detail .officer-result-card__file .document-row__name {
+        font-size: 14px;
+    }
+
+    .requester-detail .officer-result-card__detail > .portal-icon {
+        margin-top: 2px;
+    }
+
     .course-result__list {
         display: grid;
         gap: 8px;
@@ -669,7 +691,8 @@
         }
 
         .requester-attachments .document-row__name,
-        .student-roster .document-row__name {
+        .student-roster .document-row__name,
+        .requester-detail .officer-result-card__file .document-row__name {
             flex-basis: auto;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -677,7 +700,8 @@
         }
 
         .requester-attachments .document-row__download,
-        .student-roster .document-row__download {
+        .student-roster .document-row__download,
+        .requester-detail .officer-result-card__file .document-row__download {
             width: 32px;
             min-height: 32px;
             margin-left: auto;
@@ -685,12 +709,27 @@
         }
 
         .requester-attachments .document-row__download-label,
-        .student-roster .document-row__download-label {
+        .student-roster .document-row__download-label,
+        .requester-detail .officer-result-card__file .document-row__download-label {
             display: none;
         }
     }
 
     @media (max-width: 480px) {
+        .dean-review-card__brand > .dean-review-card__internet-id-title {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+        }
+
+        .dean-review-card__internet-id-line {
+            white-space: nowrap;
+        }
+
+        .dean-review-card__decision-title-line {
+            display: block;
+            white-space: nowrap;
+        }
+
         .requester-detail__heading {
             align-items: stretch !important;
             flex-direction: column;

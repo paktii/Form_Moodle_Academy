@@ -96,4 +96,29 @@ class ServiceRequest extends ServicePortalModel
     {
         return $this->ccIted06Detail();
     }
+
+    public function ccCn02Detail(): HasOne
+    {
+        return $this->hasOne(CcCn02RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn03Detail(): HasOne
+    {
+        return $this->hasOne(CcCn03RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn04Detail(): HasOne
+    {
+        return $this->hasOne(CcCn04RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn05Detail(): HasOne
+    {
+        return $this->hasOne(CcCn05RequestDetail::class, 'request_id');
+    }
+
+    public function ccCn06Detail(): HasOne
+    {
+        return $this->hasOne(CcCn06RequestDetail::class, 'request_id');
+    }
 }

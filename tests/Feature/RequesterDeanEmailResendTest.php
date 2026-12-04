@@ -33,12 +33,34 @@ class RequesterDeanEmailResendTest extends TestCase
         $this->assertStringNotContainsString('id="resend-dean-email-dialog"', $html);
     }
 
+    public function test_request_detail_uses_batch_title_for_server_ip_requests_with_an_uploaded_list(): void
+    {
+        $record = array_merge($this->requestRecord('PENDING_DEAN_REVIEW'), [
+            'form_type_code' => 'CC-CN-06',
+            'item_mode' => 'BATCH',
+            'project_name' => 'ขอ IP Address สำหรับเครื่องแม่ข่าย จำนวน 2 รายการ',
+        ]);
+
+        $html = view('portal.request-detail', compact('record'))->render();
+
+        $this->assertStringContainsString('>ขอ IP Address สำหรับเครื่องแม่ข่ายหลายรายการ</h2>', $html);
+        $this->assertStringNotContainsString($record['project_name'], $html);
+
+        $record['item_mode'] = 'SINGLE';
+        $record['project_name'] = 'ขอ IP Address สำหรับเครื่องแม่ข่าย จำนวน 1 รายการ';
+
+        $html = view('portal.request-detail', compact('record'))->render();
+
+        $this->assertStringContainsString('>'.$record['project_name'].'</h2>', $html);
+    }
+
     public function test_officer_detail_shows_dean_approval_date_and_time_after_approval(): void
     {
         $record = array_merge($this->requestRecord('UNDER_OFFICER_REVIEW'), [
             'dean_decision' => 'APPROVED',
             'dean_name' => 'ผู้รับรองทดสอบ',
             'dean_position' => 'คณบดีคณะทดสอบ',
+            'dean_is_acting' => false,
             'dean_decided_date' => '10 พฤศจิกายน 2569',
             'dean_decided_time' => '14:35',
         ]);
@@ -47,7 +69,7 @@ class RequesterDeanEmailResendTest extends TestCase
 
         $this->assertStringContainsString('ข้อมูลการอนุมัติจากผู้รับรอง', $html);
         $this->assertStringContainsString('ผู้รับรองทดสอบ', $html);
-        $this->assertStringContainsString('คณบดีคณะทดสอบ', $html);
+        $this->assertStringContainsString('ตำแหน่ง: คณบดีคณะทดสอบ<br>', $html);
         $this->assertStringContainsString('10 พฤศจิกายน 2569', $html);
         $this->assertStringContainsString('14:35 น.', $html);
         $this->assertStringContainsString('ผู้อนุมัติ:', $html);
@@ -59,6 +81,22 @@ class RequesterDeanEmailResendTest extends TestCase
         $html = view('portal.detail', ['record' => $record, 'role' => 'officer'])->render();
 
         $this->assertStringNotContainsString('ข้อมูลการอนุมัติจากผู้รับรอง', $html);
+    }
+
+    public function test_officer_detail_labels_an_acting_dean_as_acting(): void
+    {
+        $record = array_merge($this->requestRecord('UNDER_OFFICER_REVIEW'), [
+            'dean_decision' => 'APPROVED',
+            'dean_name' => 'ผู้รักษาการทดสอบ',
+            'dean_position' => 'คณบดีคณะทดสอบ',
+            'dean_is_acting' => true,
+            'dean_decided_date' => '10 พฤศจิกายน 2569',
+            'dean_decided_time' => '14:35',
+        ]);
+
+        $html = view('portal.detail', ['record' => $record, 'role' => 'officer'])->render();
+
+        $this->assertStringContainsString('ตำแหน่ง: รักษาการแทนคณบดีคณะทดสอบ<br>', $html);
     }
 
     public function test_request_progress_shows_dean_approval_date_and_time_after_approval(): void

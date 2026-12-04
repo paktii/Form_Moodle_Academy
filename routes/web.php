@@ -56,6 +56,21 @@ Route::controller(PortalController::class)->middleware('portal.draft.lifecycle')
         Route::get('/request/website-storage/create/{step}', 'websiteStorageForm')->whereNumber('step')->name('website-storage-requests.form');
         Route::post('/request/website-storage/create/{step}', 'saveWebsiteStorageStep')->whereNumber('step')->name('website-storage-requests.save-step');
         Route::post('/request/website-storage/create/{step}/clear', 'clearWebsiteStorageStep')->whereNumber('step')->name('website-storage-requests.clear-step');
+        Route::get('/request/network/{formType}/create/{step?}', 'networkForm')
+            ->whereIn('formType', ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'])
+            ->whereNumber('step')
+            ->name('network-requests.form');
+        Route::post('/request/network/{formType}/create/{step}', 'saveNetworkStep')
+            ->whereIn('formType', ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'])
+            ->whereNumber('step')
+            ->name('network-requests.save-step');
+        Route::post('/request/network/{formType}/create/{step}/clear', 'clearNetworkStep')
+            ->whereIn('formType', ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'])
+            ->whereNumber('step')
+            ->name('network-requests.clear-step');
+        Route::post('/request/network/{formType}', 'storeNetworkRequest')
+            ->whereIn('formType', ['CC-CN-02', 'CC-CN-03', 'CC-CN-04', 'CC-CN-05', 'CC-CN-06'])
+            ->name('network-requests.store');
         Route::post('/request/discard', 'discard')->name('requests.discard');
         Route::get('/request/{id}', 'detail')->defaults('role', 'user')->whereNumber('id')->name('requests.show');
         Route::post('/request/{id}/dean-email/resend', 'resendDeanReviewEmail')->whereNumber('id')->name('requests.dean-email.resend');
@@ -84,6 +99,8 @@ Route::controller(PortalController::class)->middleware('portal.draft.lifecycle')
         Route::get('/emeeting-documents/{id}/download', 'downloadEmeetingDocument')->where('id', 'draft|[0-9]+')->name('emeeting-requests.document.download');
         Route::get('/website-storage-documents/{id}', 'websiteStorageDocument')->where('id', 'draft|[0-9]+')->name('website-storage-requests.document');
         Route::get('/website-storage-documents/{id}/download', 'downloadWebsiteStorageDocument')->where('id', 'draft|[0-9]+')->name('website-storage-requests.document.download');
+        Route::get('/network-documents/{id}', 'networkDocument')->where('id', 'draft|[0-9]+')->name('network-requests.document');
+        Route::get('/network-documents/{id}/download', 'downloadNetworkDocument')->where('id', 'draft|[0-9]+')->name('network-requests.document.download');
         Route::get('/request/{id}/attachments/{kind}', 'attachment')->whereNumber('id')->name('requests.attachment');
     });
 });

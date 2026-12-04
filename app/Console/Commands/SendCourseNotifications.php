@@ -36,15 +36,22 @@ class SendCourseNotifications extends Command
 
             try {
                 $request = CourseRequest::query()->with('instructors', 'websiteDetail.platform', 'websiteContact', 'websiteContactChangeDetail', 'websiteStorageDetail', 'emeetingDetail', 'currentWebsiteContact', 'newWebsiteContact', 'currentEmeetingContact', 'emeetingContact', 'coordinatorContact')->findOrFail($notification->request_id);
+                if (str_starts_with((string) $request->form_type_code, 'CC-CN-')) {
+                    $request->load('networkContact', 'networkCoordinatorContact', 'groupMailAdminContact', 'ccCn02Detail', 'ccCn03Detail', 'ccCn04Detail', 'ccCn05Detail', 'ccCn06Detail');
+                }
                 [$subject, $body, $html] = $this->messageFor($notification->notification_type, $request, $notification);
                 $recipientEmail = $this->recipientEmailFor($notification, $request);
+                $senderUrl = rtrim((string) config('app.url'), '/');
+                $senderApp = (string) (parse_url($senderUrl, PHP_URL_HOST) ?: 'unknown');
 
-                $configureMessage = function ($message) use ($recipientEmail, $subject, $notification): void {
+                $configureMessage = function ($message) use ($recipientEmail, $subject, $notification, $senderApp, $senderUrl): void {
                     $message->to($recipientEmail)->subject($subject);
                     $message->getSymfonyMessage()->getHeaders()->addTextHeader(
                         'X-Entity-Ref-ID',
                         'course-notification-'.$notification->getKey(),
                     );
+                    $message->getSymfonyMessage()->getHeaders()->addTextHeader('X-Sender-App', $senderApp);
+                    $message->getSymfonyMessage()->getHeaders()->addTextHeader('X-Sender-URL', $senderUrl);
 
                     $replyToAddress = (string) config('mail.from.address');
                     $replyToName = (string) config('mail.from.name');
@@ -91,7 +98,6 @@ class SendCourseNotifications extends Command
         return DB::connection('course133')->transaction(function () use ($maxAttempts, $staleAfterMinutes) {
             $now = now();
             $staleBefore = $now->copy()->subMinutes($staleAfterMinutes);
-
             $notification = NotificationOutbox::query()
                 ->where('attempt_count', '<', $maxAttempts)
                 ->where(function ($query) use ($now, $staleBefore): void {
@@ -366,6 +372,9 @@ class SendCourseNotifications extends Command
     private function workflowTemplateMessage(string $type, CourseRequest $request, NotificationOutbox $notification): array
     {
         $context = $this->workflowEmailContext($request);
+        if (in_array($type, ['REQUEST_COMPLETED_REQUESTER', 'REQUEST_RESULT_UPDATED', 'REQUEST_REJECTED'], true)) {
+            $context['rows'] = $this->normalizeRequesterNetworkItemRows($request, $context['rows']);
+        }
         $departmentName = $context['department_name'];
         $requestLabel = "$request->form_type_code {$context['service_name']}";
         $actionUrl = null;
@@ -414,6 +423,10 @@ class SendCourseNotifications extends Command
             $greeting = $this->personNameFor((int) $request->requester_pers_id, 'ผู้ขอรับบริการ');
             $intro = 'สำนักคอมพิวเตอร์ได้ดำเนินการตามคำร้องของท่านเรียบร้อยแล้ว';
             $resultText = $this->executionResultFor($request);
+            if ($type === 'REQUEST_COMPLETED_REQUESTER') {
+                $actionUrl = route('requests.show', $request->request_id);
+                $actionLabel = 'ดูคำร้อง';
+            }
         } elseif (in_array($type, ['DEAN_REJECTED', 'REQUEST_REJECTED'], true)) {
             $isDeanRejection = $type === 'DEAN_REJECTED';
             $subject = ($isDeanRejection ? '[ไม่รับรอง]' : '[ไม่อนุมัติ]')." คำร้อง {$requestLabel} ของ {$departmentName}";
@@ -424,6 +437,11 @@ class SendCourseNotifications extends Command
                 'CC-ITED-02' => 'ขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์',
                 'CC-ITED-04' => 'ขอเพิ่มพื้นที่บนเว็บไซต์',
                 'CC-ITED-05' => 'ขอสิทธิ์ผู้ดูแลกรอบการประชุมของส่วนงานบนระบบ e-Meeting',
+                'CC-CN-02' => 'ขอบัญชีผู้ใช้งานอินเทอร์เน็ต',
+                'CC-CN-03' => 'ขอใช้งาน Group mail',
+                'CC-CN-04' => 'ขอเปลี่ยนแปลงการใช้งาน Group mail',
+                'CC-CN-05' => 'ขอ IP Address สำหรับอุปกรณ์ไอที',
+                'CC-CN-06' => 'ขอ IP Address สำหรับเครื่องคอมพิวเตอร์แม่ข่าย',
                 default => 'ขอสร้างรายวิชาในระบบ SWU Moodle Academy',
             };
             $rejectedScopeText = $request->form_type_code === 'CC-ITED-01'
@@ -504,6 +522,7 @@ class SendCourseNotifications extends Command
             'actionUrl' => $actionUrl,
             'actionLabel' => $actionLabel,
             'expiresAtText' => $expiresAtText,
+            'linkCcCn03RequestTitleEmail' => $request->form_type_code === 'CC-CN-03',
         ])->render();
 
         return [$subject, $body, $html];
@@ -532,12 +551,21 @@ class SendCourseNotifications extends Command
             'CC-ITED-02' => ['ขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์', 'บริการขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์'],
             'CC-ITED-04' => ['ขอเพิ่มพื้นที่บนเว็บไซต์', 'บริการขอเพิ่มพื้นที่บนเว็บไซต์'],
             'CC-ITED-05' => ['ขอสิทธิ์ผู้ดูแล e-Meeting', 'บริการขอสิทธิ์ผู้ดูแลกรอบการประชุมของส่วนงานบนระบบ e-Meeting'],
+            'CC-CN-02' => ['ขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)', 'ขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)'],
+            'CC-CN-03' => ['ขอใช้งาน Group mail', 'บริการขอใช้งาน Group mail'],
+            'CC-CN-04' => ['เปลี่ยนแปลง Group mail', 'บริการขอเปลี่ยนแปลงการใช้งาน Group mail'],
+            'CC-CN-05' => ['ขอ IP Address สำหรับอุปกรณ์', 'บริการขอ IP Address สำหรับอุปกรณ์ไอที'],
+            'CC-CN-06' => ['ขอ IP Address สำหรับเครื่องแม่ข่าย', 'บริการขอ IP Address สำหรับเครื่องคอมพิวเตอร์แม่ข่าย'],
             default => ['ขอสร้างรายวิชา Moodle Academy', 'บริการขอสร้างรายวิชาในระบบ SWU Moodle Academy'],
         };
 
+        $formDisplayName = $request->form_type_code === 'CC-CN-02'
+            ? $formName
+            : "$request->form_type_code $formName";
+
         $rows = [
             'เลขที่คำร้อง' => $request->request_no,
-            'แบบฟอร์ม' => "$request->form_type_code $formName",
+            'แบบฟอร์ม' => $formDisplayName,
             'ส่วนงาน' => $unitName,
         ];
 
@@ -575,6 +603,58 @@ class SendCourseNotifications extends Command
                 $rows['ผู้ดูแลเดิม'] = $this->contactText($request->currentEmeetingContact);
             }
             $rows['ผู้ดูแลที่จะได้รับสิทธิ์'] = $this->contactText($request->emeetingContact);
+        } elseif (str_starts_with((string) $request->form_type_code, 'CC-CN-')) {
+            $detail = match ($request->form_type_code) {
+                'CC-CN-02' => $request->ccCn02Detail,
+                'CC-CN-03' => $request->ccCn03Detail,
+                'CC-CN-04' => $request->ccCn04Detail,
+                'CC-CN-05' => $request->ccCn05Detail,
+                'CC-CN-06' => $request->ccCn06Detail,
+            };
+            if ($request->form_type_code === 'CC-CN-02') {
+                $rows += [
+                    'วัตถุประสงค์การขอใช้งาน' => $detail?->purpose ?: '—',
+                    'จำนวนบัญชีผู้ใช้งาน' => $detail?->account_count ? $detail->account_count.' ราย' : '—',
+                    'วันที่เริ่มใช้งาน' => $this->thaiBuddhistDate($detail?->service_starts_on),
+                    'วันที่สิ้นสุด' => $this->thaiBuddhistDate($detail?->service_ends_on),
+                    'ผู้ประสานงาน' => $this->contactText($request->networkContact),
+                ];
+            } elseif ($request->form_type_code === 'CC-CN-03') {
+                $groupMail = ($detail?->group_mail_local_part ?: '—').'@g.swu.ac.th';
+                $rows += [
+                    'ชื่อคำร้อง' => 'ขอใช้งาน Group mail-'.$groupMail,
+                    'ผู้ประสานงาน' => $this->contactText($request->networkCoordinatorContact ?? $request->networkContact),
+                    'ผู้ดูแล (Admin) Group mail' => $this->contactText($request->groupMailAdminContact ?? $request->networkContact),
+                ];
+                $rows['Group mail'] = $groupMail;
+            } elseif ($request->form_type_code === 'CC-CN-04') {
+                $changeTypeLabel = match ($detail?->change_type) {
+                    'RENAME' => 'เปลี่ยนชื่อ Group mail',
+                    'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail',
+                    'CANCEL' => 'ยกเลิก Group mail',
+                    default => $request->request_title ?: '—',
+                };
+                $rows['ประเภทการเปลี่ยนแปลง'] = $changeTypeLabel;
+                if ($detail?->change_type === 'CHANGE_ADMIN') {
+                    $rows['ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่'] = $request->groupMailAdminContact?->full_name ?: '—';
+                } elseif ($detail?->change_type === 'RENAME') {
+                    $rows['Group mail ปัจจุบัน'] = ($detail->current_group_mail ?: '—').'@g.swu.ac.th';
+                    $rows['Group mail ใหม่'] = ($detail->new_group_mail ?: '—').'@g.swu.ac.th';
+                } elseif ($detail?->change_type === 'CANCEL') {
+                    $rows['Group mail'] = ($detail->current_group_mail ?: '—').'@g.swu.ac.th';
+                }
+                $rows['ผู้ประสานงาน'] = $this->contactText($request->networkContact);
+            } else {
+                $isBatch = $detail?->item_mode === 'BATCH';
+                $rows += [
+                    'ชื่อคำร้อง' => $request->form_type_code === 'CC-CN-06' && $isBatch
+                        ? 'ขอ IP Address สำหรับเครื่องแม่ข่ายหลายรายการ'
+                        : $request->request_title,
+                    'ผู้ประสานงาน' => $this->contactText($request->networkContact),
+                ];
+                $rows['จำนวนรายการ'] = $isBatch ? 'หลายรายการ' : '1 รายการ';
+                $rows['รูปแบบรายการ'] = $isBatch ? 'แนบไฟล์' : 'กรอกฟอร์ม';
+            }
         } else {
             $instructorNames = $request->instructors
                 ->pluck('instructor_name')
@@ -597,6 +677,26 @@ class SendCourseNotifications extends Command
         ];
     }
 
+    /** @param array<string, mixed> $rows */
+    private function normalizeRequesterNetworkItemRows(CourseRequest $request, array $rows): array
+    {
+        $detail = match ($request->form_type_code) {
+            'CC-CN-05' => $request->ccCn05Detail,
+            'CC-CN-06' => $request->ccCn06Detail,
+            default => null,
+        };
+
+        if ($detail === null) {
+            return $rows;
+        }
+
+        $isBatch = $detail->item_mode === 'BATCH';
+        $rows['จำนวนรายการ'] = $isBatch ? 'หลายรายการ' : '1 รายการ';
+        $rows['รูปแบบรายการ'] = $isBatch ? 'แนบไฟล์' : 'กรอกฟอร์ม';
+
+        return $rows;
+    }
+
     private function executionResultFor(CourseRequest $request): string
     {
         return match ($request->form_type_code) {
@@ -609,6 +709,17 @@ class SendCourseNotifications extends Command
                     : null,
             ])->filter(fn ($value) => filled($value))->implode("\n") ?: 'ดำเนินการเพิ่มพื้นที่เว็บไซต์เรียบร้อยแล้ว',
             'CC-ITED-05' => $request->emeetingDetail?->execution_detail ?: 'ดำเนินการกำหนดสิทธิ์ผู้ดูแลกรอบการประชุมเรียบร้อยแล้ว',
+            'CC-CN-02' => $request->ccCn02Detail?->execution_detail ?: 'ดำเนินการจัดสรรบัญชี Internet ID เรียบร้อยแล้ว',
+            'CC-CN-03' => $request->ccCn03Detail?->execution_detail ?: 'ดำเนินการสร้าง Group mail เรียบร้อยแล้ว',
+            'CC-CN-04' => $request->ccCn04Detail?->execution_detail ?: 'ดำเนินการเปลี่ยนแปลง Group mail เรียบร้อยแล้ว',
+            'CC-CN-05' => collect([
+                $request->ccCn05Detail?->assigned_ip_address ? 'IP Address: '.$request->ccCn05Detail->assigned_ip_address : null,
+                $request->ccCn05Detail?->execution_detail,
+            ])->filter(fn ($value) => filled($value))->implode("\n") ?: 'ดำเนินการจัดสรร IP Address เรียบร้อยแล้ว',
+            'CC-CN-06' => collect([
+                $request->ccCn06Detail?->assigned_ip_address ? 'IP Address: '.$request->ccCn06Detail->assigned_ip_address : null,
+                $request->ccCn06Detail?->execution_detail,
+            ])->filter(fn ($value) => filled($value))->implode("\n") ?: 'ดำเนินการจัดสรร IP Address เรียบร้อยแล้ว',
             default => collect([
                 $request->course_id ? 'Course ID: '.$request->course_id : null,
                 $request->moodleCourseDetail?->execution_detail,

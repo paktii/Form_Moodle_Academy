@@ -11,11 +11,34 @@ $canApprove = $role === 'approver' && $record['status'] === 'PENDING_APPROVAL';
 $isNotEndorsed = $record['status'] === 'NOT_ENDORSED'
     || (($record['decision_source'] ?? null) === 'DEAN' && ($record['dean_decision'] ?? null) === 'NOT_ENDORSED');
 $reasonLabel = $isNotEndorsed ? 'เหตุผลที่ไม่รับรอง' : 'เหตุผลที่ไม่อนุมัติ';
+$deanPosition = trim((string) ($record['dean_position'] ?? ''));
+$deanApprovalPosition = ! empty($record['dean_is_acting']) && $deanPosition !== '' && ! str_starts_with($deanPosition, 'รักษาการแทน')
+    ? 'รักษาการแทน'.$deanPosition
+    : ($deanPosition ?: '—');
+$deanApprovalName = trim((string) ($record['dean_name'] ?? '—')) ?: '—';
+$deanApprovalNameParts = preg_split('/\s+/u', $deanApprovalName, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+$deanApprovalPersonalName = count($deanApprovalNameParts) >= 3
+    ? implode(' ', array_slice($deanApprovalNameParts, -2))
+    : $deanApprovalName;
+$deanApprovalTitle = count($deanApprovalNameParts) >= 3
+    ? implode(' ', array_slice($deanApprovalNameParts, 0, -2))
+    : '';
 $formTypeCode = $record['form_type_code'] ?? 'CC-ITED-06';
 $isWebsiteRequest = $formTypeCode === 'CC-ITED-01';
 $isWebsiteContactChangeRequest = $formTypeCode === 'CC-ITED-02';
 $isWebsiteStorageRequest = $formTypeCode === 'CC-ITED-04';
 $isEmeetingRequest = $formTypeCode === 'CC-ITED-05';
+$isNetworkRequest = str_starts_with($formTypeCode, 'CC-CN-');
+$networkNeedsResultFile = $formTypeCode === 'CC-CN-02'
+    || (in_array($formTypeCode, ['CC-CN-05', 'CC-CN-06'], true) && ($record['item_mode'] ?? null) === 'BATCH');
+$networkNeedsAssignedIp = in_array($formTypeCode, ['CC-CN-05', 'CC-CN-06'], true) && ($record['item_mode'] ?? null) === 'SINGLE';
+$officerResultDocumentTypes = ['CN02_OFFICER_RESULT', 'CN05_OFFICER_RESULT', 'CN06_OFFICER_RESULT'];
+$officerResultFiles = collect($record['additional_files'] ?? [])
+    ->whereIn('document_type_code', $officerResultDocumentTypes)
+    ->values();
+$requestAttachmentFiles = collect($record['additional_files'] ?? [])
+    ->whereNotIn('document_type_code', $officerResultDocumentTypes)
+    ->values();
 $documentDownloadRoute = match ($formTypeCode) {
     'CC-ITED-01' => 'website-requests.document.download',
     'CC-ITED-02' => 'website-contact-change-requests.document.download',
@@ -31,7 +54,7 @@ $documentDownloadRoute = match ($formTypeCode) {
         </div>
         <div class="detail-heading">
             <div>
-                <h2>@if($role === 'approver')ตรวจสอบรายละเอียด<br class="approver-title__mobile-break">คำขออนุมัติสร้างรายวิชา@else {{ $title }}@endif</h2>
+                <h2>@if($role === 'officer' && $formTypeCode === 'CC-CN-03'){{ $record['project_name'] }} (CC-CN-03)@elseif($role === 'approver')ตรวจสอบรายละเอียด<br class="approver-title__mobile-break">คำขออนุมัติสร้างรายวิชา@else {{ $title }}@endif</h2>
             </div><x-status-badge :status="$record['status']" />
         </div>
         @if($record['reason'] ?? null)<section class="reason-banner reason-banner--message">
@@ -44,14 +67,14 @@ $documentDownloadRoute = match ($formTypeCode) {
                 @endif
             </div>
         </section>@endif
-        <section class="portal-card detail-card"><x-request-data :record="$record" :show-requester-unit="false" :split-target-unit="true" /></section>
+        <section class="portal-card detail-card"><x-request-data :record="$record" :variant="$role === 'officer' ? 'officer-detail' : 'review'" :show-requester-unit="false" :split-target-unit="true" /></section>
         <x-portal-detail-card title="เอกสารแนบเพื่อตรวจสอบ">
             <div class="document-row"><x-portal-icon name="file-code" /><span class="document-row__name">{{ $record['document_name'] }}</span>
                 @if($role === 'officer')
                 <x-portal-button :href="isset($record['signed_path']) ? route('requests.attachment', [$record['id'], 'signed']) : route($documentDownloadRoute, $record['id'])" variant="secondary" class="document-row__download detail-card__action" :aria-label="'ดาวน์โหลดไฟล์ '.$record['document_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button>
                 @elseif($role === 'approver')<x-portal-button :href="isset($record['signed_path']) ? route('requests.attachment', [$record['id'], 'signed']) : route('requests.document.download', $record['id'])" variant="secondary" class="document-row__download detail-card__action" :aria-label="'ดาวน์โหลดไฟล์ '.$record['document_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button>@elseif(isset($record['signed_path']))<a href="{{ route('requests.attachment', [$record['id'], 'signed']) }}">ดาวน์โหลด</a>@else <a href="{{ route('requests.document', $record['id']) }}" target="_blank">ดูเอกสาร</a>@endif
             </div>
-            @foreach($record['additional_files'] ?? [] as $file)<div class="document-row"><x-portal-icon name="file-text" /><span class="document-row__name">{{ $file['additional_name'] }}</span>@if($role === 'officer')<x-portal-button :href="route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']])" variant="secondary" class="document-row__download" :aria-label="'ดาวน์โหลดไฟล์ '.$file['additional_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button>@elseif($role === 'approver')<a class="approver-document-download" href="{{ route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']]) }}" aria-label="ดาวน์โหลดไฟล์ {{ $file['additional_name'] }}"><x-portal-icon name="download" /><span>ดาวน์โหลด</span></a>@else <a href="{{ route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']]) }}">ดาวน์โหลด</a>@endif</div>@endforeach
+            @foreach($requestAttachmentFiles as $file)<div class="document-row"><x-portal-icon name="file-text" /><span class="document-row__name">{{ $file['additional_name'] }}</span>@if($role === 'officer')<x-portal-button :href="route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']])" variant="secondary" class="document-row__download" :aria-label="'ดาวน์โหลดไฟล์ '.$file['additional_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button>@elseif($role === 'approver')<a class="approver-document-download" href="{{ route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']]) }}" aria-label="ดาวน์โหลดไฟล์ {{ $file['additional_name'] }}"><x-portal-icon name="download" /><span>ดาวน์โหลด</span></a>@else <a href="{{ route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']]) }}">ดาวน์โหลด</a>@endif</div>@endforeach
             @if(! in_array($role, ['officer', 'approver'], true) && $record['has_student_roster'])
             <div class="document-row roster-document-row">
                 <x-portal-icon name="file-text" />
@@ -128,25 +151,37 @@ $documentDownloadRoute = match ($formTypeCode) {
         <x-portal-detail-card title="ข้อมูลการอนุมัติจากผู้รับรอง" class="dean-approval-card">
             <div class="document-row">
                 <x-portal-icon name="calendar-check" />
-                <span class="document-row__name dean-approval-card__summary">ผู้อนุมัติ: {{ $record['dean_name'] ?? '—' }}<br>ตำแหน่ง: {{ $record['dean_position'] ?? '—' }}<br>วันที่อนุมัติ: {{ $record['dean_decided_date'] ?? '—' }}<br>เวลาที่อนุมัติ: {{ filled($record['dean_decided_time'] ?? null) ? $record['dean_decided_time'].' น.' : '—' }}</span>
+                <span class="document-row__name dean-approval-card__summary"><span class="dean-approval-card__approver"><span>ผู้อนุมัติ:</span> <span>@if($deanApprovalTitle !== '')<span>{{ $deanApprovalTitle }}</span> @endif<span class="dean-approval-card__personal-name">{{ $deanApprovalPersonalName }}</span></span></span><br>ตำแหน่ง: {{ $deanApprovalPosition }}<br>วันที่อนุมัติ: {{ $record['dean_decided_date'] ?? '—' }}<br>เวลาที่อนุมัติ: {{ filled($record['dean_decided_time'] ?? null) ? $record['dean_decided_time'].' น.' : '—' }}</span>
             </div>
         </x-portal-detail-card>
         @endif
-        @if(!$isWebsiteRequest && !$isWebsiteContactChangeRequest && !$isWebsiteStorageRequest && !$isEmeetingRequest && (($record['course_id'] ?? null) || ($record['execution_detail'] ?? null)))<x-portal-detail-card title="ผลการสร้างรายวิชา" class="course-result">
-            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">Course ID: @if($record['course_id'] ?? null)<a class="course-link" href="{{ rtrim(config('course-workflow.moodle_url'), '/').'/course/view.php?id='.rawurlencode($record['course_id']) }}" target="_blank" rel="noopener noreferrer" aria-label="เปิด Course ID {{ $record['course_id'] }} ใน SWU Moodle Academy (แท็บใหม่)">{{ $record['course_id'] }}</a>@else<span class="muted">—</span>@endif<br>รายละเอียดการดำเนินการ: <span class="execution-detail-text">{{ $record['execution_detail'] ?? '—' }}</span></span>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
-        </x-portal-detail-card>@endif
-        @if($isWebsiteRequest && ($record['allocated_domain'] ?? null))<x-portal-detail-card title="ผลการดำเนินการ" class="course-result">
-            <div class="document-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการจัดสรรพื้นที่เว็บไซต์: <span class="allocated-domain-text">{{ $record['allocated_domain'] }}</span></span>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
-        </x-portal-detail-card>@endif
-        @if($isWebsiteContactChangeRequest && ($record['execution_detail'] ?? null))<x-portal-detail-card title="ผลการดำเนินการ" class="course-result">
-            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการดำเนินการเปลี่ยนผู้ดูแลเว็บไซต์: <span class="execution-detail-text">{{ $record['execution_detail'] }}</span></span>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
-        </x-portal-detail-card>@endif
-        @if($isWebsiteStorageRequest && (($record['execution_detail'] ?? null) || ($record['granted_space_gb'] ?? null)))<x-portal-detail-card title="ผลการดำเนินการ" class="course-result">
-            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">พื้นที่เว็บไซต์ที่เพิ่มให้: 1 GB<br>ข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์: <span class="execution-detail-text">{{ $record['execution_detail'] ?? '—' }}</span></span>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
-        </x-portal-detail-card>@endif
-        @if($isEmeetingRequest && ($record['execution_detail'] ?? null))<x-portal-detail-card title="ผลการดำเนินการ" class="course-result">
-            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการดำเนินการกำหนดหรือเปลี่ยนสิทธิ์ผู้ดูแลกรอบการประชุม: <span class="execution-detail-text">{{ $record['execution_detail'] }}</span></span>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
-        </x-portal-detail-card>@endif
+        @if($isNetworkRequest && (($record['execution_detail'] ?? null) || ($record['assigned_ip_address'] ?? null) || $officerResultFiles->isNotEmpty()))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการดำเนินการ</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขรายละเอียดและไฟล์ผลการดำเนินการ"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row officer-result-card">
+                <div class="officer-result-card__item officer-result-card__detail"><x-portal-icon name="globe-code" /><span class="document-row__name">@if($record['assigned_ip_address'] ?? null)IP Address: {{ $record['assigned_ip_address'] }}<br>@endif รายละเอียด: <span class="execution-detail-text">{{ $record['execution_detail'] ?? '—' }}</span></span></div>
+                @foreach($officerResultFiles as $file)<div class="officer-result-card__item officer-result-card__file officer-result-file"><x-portal-icon name="file-text" /><span class="document-row__name">{{ $file['additional_name'] }}</span><x-portal-button :href="route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']])" variant="secondary" class="document-row__download" :aria-label="'ดาวน์โหลดไฟล์ผลการดำเนินการ '.$file['additional_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button></div>@endforeach
+            </div>
+        </section>@endif
+        @if(!$isNetworkRequest && !$isWebsiteRequest && !$isWebsiteContactChangeRequest && !$isWebsiteStorageRequest && !$isEmeetingRequest && (($record['course_id'] ?? null) || ($record['execution_detail'] ?? null)))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการสร้างรายวิชา</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขผลการสร้างรายวิชา"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">Course ID: @if($record['course_id'] ?? null)<a class="course-link" href="{{ rtrim(config('course-workflow.moodle_url'), '/').'/course/view.php?id='.rawurlencode($record['course_id']) }}" target="_blank" rel="noopener noreferrer" aria-label="เปิด Course ID {{ $record['course_id'] }} ใน SWU Moodle Academy (แท็บใหม่)">{{ $record['course_id'] }}</a>@else<span class="muted">—</span>@endif<br>รายละเอียดการดำเนินการ: <span class="execution-detail-text">{{ $record['execution_detail'] ?? '—' }}</span></span></div>
+        </section>@endif
+        @if($isWebsiteRequest && ($record['allocated_domain'] ?? null))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการดำเนินการ</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขผลการดำเนินการ"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการจัดสรรพื้นที่เว็บไซต์: <span class="allocated-domain-text">{{ $record['allocated_domain'] }}</span></span></div>
+        </section>@endif
+        @if($isWebsiteContactChangeRequest && ($record['execution_detail'] ?? null))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการดำเนินการ</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขผลการดำเนินการ"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการดำเนินการเปลี่ยนผู้ดูแลเว็บไซต์: <span class="execution-detail-text">{{ $record['execution_detail'] }}</span></span></div>
+        </section>@endif
+        @if($isWebsiteStorageRequest && (($record['execution_detail'] ?? null) || ($record['granted_space_gb'] ?? null)))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการดำเนินการ</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขผลการดำเนินการ"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">พื้นที่เว็บไซต์ที่เพิ่มให้: 1 GB<br>ข้อมูลการดำเนินการเพิ่มพื้นที่เว็บไซต์: <span class="execution-detail-text">{{ $record['execution_detail'] ?? '—' }}</span></span></div>
+        </section>@endif
+        @if($isEmeetingRequest && ($record['execution_detail'] ?? null))<section class="portal-card attachment-card course-result officer-result-section">
+            <div class="officer-result-section__heading"><h3>ผลการดำเนินการ</h3>@if($canEditResult)<x-portal-button variant="secondary" class="detail-card__action course-result__edit" data-open-dialog="edit-result-dialog" aria-label="แก้ไขผลการดำเนินการ"><x-portal-icon name="pen-line" /><span class="course-result__edit-label">แก้ไขผล</span></x-portal-button>@endif</div>
+            <div class="document-row execution-detail-row"><x-portal-icon name="globe-code" /><span class="document-row__name">ข้อมูลการดำเนินการกำหนดหรือเปลี่ยนสิทธิ์ผู้ดูแลกรอบการประชุม: <span class="execution-detail-text">{{ $record['execution_detail'] }}</span></span></div>
+        </section>@endif
         @if($canReview || $canApprove)
         <section class="portal-card review-card">
             <h3>{{ $canReview ? 'ผลการตรวจสอบ' : 'ผลการพิจารณา' }}</h3>
@@ -167,8 +202,8 @@ $documentDownloadRoute = match ($formTypeCode) {
 
     </main>
     @if($canEditResult)
-    <x-portal-modal id="edit-result-dialog" title="แก้ไขผลการดำเนินการ" :auto-open="$errors->hasAny(['course_id', 'allocated_domain', 'execution_detail', 'granted_space_gb', 'notify_requester'])">
-        <form action="{{ route('officer.result.update', $record['id']) }}" method="post" data-edit-result-form data-portal-ajax-action>@csrf
+    <x-portal-modal id="edit-result-dialog" title="แก้ไขผลการดำเนินการ" :auto-open="$errors->hasAny(['course_id', 'allocated_domain', 'execution_detail', 'assigned_ip_address', 'granted_space_gb', 'result_file', 'notify_requester'])">
+        <form action="{{ route('officer.result.update', $record['id']) }}" method="post" enctype="multipart/form-data" data-edit-result-form data-portal-ajax-action>@csrf
             <div data-edit-result-entry>
             @if($isWebsiteRequest)
             <label class="form-label" for="edit-result-allocated-domain">ข้อมูลการจัดสรรพื้นที่เว็บไซต์<span class="required-indicator" aria-hidden="true">*</span>
@@ -191,6 +226,21 @@ $documentDownloadRoute = match ($formTypeCode) {
                 <textarea id="edit-result-execution-detail" name="execution_detail" class="form-field form-field--textarea @error('execution_detail') form-field--error @enderror" rows="4" maxlength="5000" required>{{ old('execution_detail', $record['execution_detail'] ?? '') }}</textarea>
                 @error('execution_detail')<span class="field-error" role="alert">{{ $message }}</span>@enderror
             </label>
+            @elseif($isNetworkRequest)
+            <label class="form-label" for="edit-result-execution-detail">รายละเอียดผลการดำเนินการ<span class="required-indicator" aria-hidden="true">*</span>
+                <textarea id="edit-result-execution-detail" name="execution_detail" class="form-field form-field--textarea @error('execution_detail') form-field--error @enderror" rows="4" maxlength="5000" required>{{ old('execution_detail', $record['execution_detail'] ?? '') }}</textarea>
+                @error('execution_detail')<span class="field-error" role="alert">{{ $message }}</span>@enderror
+            </label>
+            @if($networkNeedsAssignedIp)
+                <x-portal-field name="assigned_ip_address" id="edit-result-assigned-ip" label="IP Address ที่จัดสรร" :value="old('assigned_ip_address', $record['assigned_ip_address'] ?? '')" :required="true" placeholder="เช่น 10.0.0.10" />
+            @endif
+            @if($networkNeedsResultFile)
+                @foreach($officerResultFiles as $file)
+                <div class="document-row officer-result-file officer-result-file--current"><x-portal-icon name="file-text" /><span class="document-row__name">ไฟล์ผลปัจจุบัน: {{ $file['additional_name'] }}</span></div>
+                @endforeach
+                <div class="form-label"><x-portal-upload name="result_file" id="edit-officer-result-file" accept=".xlsx,.csv" :compact="true" compact-label="เลือกไฟล์ผลใหม่ (.xlsx หรือ .csv)" /></div>
+                @error('result_file')<span class="field-error" role="alert">{{ $message }}</span>@enderror
+            @endif
             @else
             <x-portal-field name="course_id" id="edit-result-course-id" label="Course ID" type="number" :value="old('course_id', $record['course_id'] ?? '')" :required="true" min="1" step="1" inputmode="numeric" />
             <label class="form-label" for="edit-result-execution-detail">รายละเอียดการดำเนินการ (ถ้ามี)
@@ -224,7 +274,7 @@ $documentDownloadRoute = match ($formTypeCode) {
     @endif
     @if($canReview)
     <x-portal-modal id="review-dialog" title="ยืนยันอนุมัติคำร้อง">
-        <form action="{{ route('officer.review', $record['id']) }}" method="post" data-officer-approval-form data-portal-ajax-action>@csrf<input type="hidden" name="decision" value="pass">
+        <form action="{{ route('officer.review', $record['id']) }}" method="post" enctype="multipart/form-data" data-officer-approval-form data-portal-ajax-action data-success-redirect="{{ route('officer.reviews') }}">@csrf<input type="hidden" name="decision" value="pass">
             <div data-officer-approval-entry>
                 @if($isWebsiteRequest)
                 <label class="form-label" for="officer-allocated-domain">ข้อมูลการจัดสรรพื้นที่เว็บไซต์<span class="required-indicator" aria-hidden="true">*</span>
@@ -247,6 +297,18 @@ $documentDownloadRoute = match ($formTypeCode) {
                     <textarea id="officer-execution-detail" name="execution_detail" class="form-field form-field--textarea @error('execution_detail') form-field--error @enderror" rows="4" maxlength="5000" placeholder="ระบุรายละเอียดการดำเนินการที่เสร็จสิ้นแล้ว" required data-officer-execution-detail>{{ old('execution_detail') }}</textarea>
                     @error('execution_detail')<span class="field-error" role="alert" style="position: absolute; bottom: 0; left: 0; color: var(--portal-red); font-size: 13px; line-height: 1;">{{ $message }}</span>@enderror
                 </label>
+                @elseif($isNetworkRequest)
+                <label class="form-label" for="officer-execution-detail">รายละเอียดผลการดำเนินการ<span class="required-indicator" aria-hidden="true">*</span>
+                    <textarea id="officer-execution-detail" name="execution_detail" class="form-field form-field--textarea @error('execution_detail') form-field--error @enderror" rows="4" maxlength="5000" placeholder="ระบุรายละเอียดที่ต้องการแจ้งให้ผู้ยื่นคำร้องทราบ" required data-officer-execution-detail>{{ old('execution_detail') }}</textarea>
+                    @error('execution_detail')<span class="field-error" role="alert">{{ $message }}</span>@enderror
+                </label>
+                @if($networkNeedsAssignedIp)
+                    <x-portal-field name="assigned_ip_address" id="officer-assigned-ip" label="IP Address ที่จัดสรร" :value="old('assigned_ip_address')" :required="true" placeholder="เช่น 10.0.0.10" />
+                @endif
+                @if($networkNeedsResultFile)
+                    <div class="form-label"><x-portal-upload name="result_file" id="officer-result-file" accept=".xlsx,.csv" :compact="true" compact-label="แนบไฟล์ส่งกลับ (.xlsx หรือ .csv)" :required="true" /></div>
+                    @error('result_file')<span class="field-error" role="alert">{{ $message }}</span>@enderror
+                @endif
                 @else
                 <x-portal-field name="course_id" id="officer-course-id" label="Course ID" type="number" :value="old('course_id')" placeholder="เช่น 6674" :required="true" min="1" step="1" inputmode="numeric" />
                 <label class="form-label" for="officer-execution-detail">รายละเอียดการดำเนินการ (ถ้ามี)
@@ -254,7 +316,7 @@ $documentDownloadRoute = match ($formTypeCode) {
                     @error('execution_detail')<span class="field-error" role="alert">{{ $message }}</span>@enderror
                 </label>
                 @endif
-                <div class="modal-actions"><x-portal-button variant="secondary" data-officer-approval-cancel>ยกเลิก</x-portal-button><x-portal-button data-officer-approval-send>{{ $isWebsiteRequest ? 'อนุมัติและบันทึกโดเมน' : (($isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest) ? 'อนุมัติและบันทึกข้อมูลการดำเนินการ' : 'อนุมัติและบันทึกผลการดำเนินการ') }}</x-portal-button></div>
+                <div class="modal-actions"><x-portal-button variant="secondary" data-officer-approval-cancel>ยกเลิก</x-portal-button><x-portal-button data-officer-approval-send>{{ $isWebsiteRequest ? 'อนุมัติและบันทึกโดเมน' : (($isWebsiteContactChangeRequest || $isWebsiteStorageRequest || $isEmeetingRequest || $isNetworkRequest) ? 'อนุมัติและบันทึกข้อมูลการดำเนินการ' : 'อนุมัติและบันทึกผลการดำเนินการ') }}</x-portal-button></div>
             </div>
             <div data-officer-approval-confirm hidden>
                 <p class="confirmation-message" data-officer-approval-confirm-message></p>
@@ -266,7 +328,7 @@ $documentDownloadRoute = match ($formTypeCode) {
         </form>
     </x-portal-modal>
     <x-portal-modal id="officer-reject-dialog" title="ระบุเหตุผลที่ไม่อนุมัติ">
-        <form action="{{ route('officer.review', $record['id']) }}" method="post" id="officer-reject-form" data-portal-ajax-action>@csrf<input type="hidden" name="decision" value="reject">
+        <form action="{{ route('officer.review', $record['id']) }}" method="post" id="officer-reject-form" data-portal-ajax-action data-success-redirect="{{ route('officer.reviews') }}">@csrf<input type="hidden" name="decision" value="reject">
             <div data-officer-reject-entry>
                 <label class="form-label" for="officer-reject-reason">เหตุผลที่ไม่อนุมัติ (ส่งให้ผู้ยื่นคำร้อง)<textarea id="officer-reject-reason" name="reason" class="form-field form-field--textarea" required maxlength="3000">{{ old('reason') }}</textarea></label>
                 <div class="modal-actions"><x-portal-button type="button" variant="secondary" data-officer-reject-cancel>ยกเลิก</x-portal-button><x-portal-button type="button" variant="danger" data-officer-reject-send>ไม่อนุมัติ</x-portal-button></div>

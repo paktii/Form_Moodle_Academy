@@ -3,7 +3,14 @@
         <section class="portal-card dean-review-card">
             <div class="dean-review-card__brand">
                 <img src="{{ asset('img/logo.png') }}" alt="มหาวิทยาลัยศรีนครินทรวิโรฒ">
-                <span>{{ match ($record['form_type_code'] ?? 'CC-ITED-06') { 'CC-ITED-01' => 'ขอใช้พื้นที่สำหรับจัดทำเว็บไซต์', 'CC-ITED-02' => 'ขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์', 'CC-ITED-04' => 'ขอเพิ่มพื้นที่บนเว็บไซต์', 'CC-ITED-05' => 'ขอสิทธิ์ผู้ดูแลกรอบการประชุม SWU e-Meeting', default => 'SWU Moodle Academy' } }}</span>
+                @if(($record['form_type_code'] ?? null) === 'CC-CN-02')
+                    <span class="dean-review-card__internet-id-title" aria-label="ขอบัญชีผู้ใช้งานอินเทอร์เน็ต (Internet ID)">
+                        <span>ขอบัญชีผู้ใช้งานอินเทอร์เน็ต</span>
+                        <span class="dean-review-card__internet-id-line">(Internet ID)</span>
+                    </span>
+                @else
+                    <span>{{ match ($record['form_type_code'] ?? 'CC-ITED-06') { 'CC-ITED-01' => 'ขอใช้พื้นที่สำหรับจัดทำเว็บไซต์', 'CC-ITED-02' => 'ขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์', 'CC-ITED-04' => 'ขอเพิ่มพื้นที่บนเว็บไซต์', 'CC-ITED-05' => 'ขอสิทธิ์ผู้ดูแลกรอบการประชุม SWU e-Meeting', 'CC-CN-03' => 'ขอใช้งาน Group mail', 'CC-CN-04' => 'ขอเปลี่ยนแปลง Group mail', 'CC-CN-05' => 'ขอ IP Address สำหรับอุปกรณ์ไอที', 'CC-CN-06' => 'ขอ IP Address สำหรับเครื่องแม่ข่าย', default => 'SWU Moodle Academy' } }}</span>
+                @endif
             </div>
             @if($linkInvalidated)
                 <div class="dean-review-result" role="status">
@@ -16,12 +23,12 @@
                     <p>ไม่สามารถเปลี่ยนผลผ่านลิงก์นี้ได้อีก</p>
                 </div>
             @else
-                <h1>รายละเอียดคำร้องเพื่อพิจารณารับรอง</h1>
+                <h1>รายละเอียดคำร้องเพื่อ <span class="dean-review-card__decision-title-line">พิจารณารับรอง</span></h1>
                 <p class="muted">กรุณาตรวจสอบข้อมูลและเลือกผลการรับรอง ระบบจะบันทึกผลและแจ้งผู้เกี่ยวข้องโดยอัตโนมัติ</p>
                 <div class="dean-review-card__request-number">เลขที่คำร้อง: <strong>{{ $courseRequest->request_no }}</strong></div>
 
                 <div class="dean-review-card__details">
-                    <x-request-data :record="$record" :show-requester-unit="false" :split-target-unit="true" />
+                    <x-request-data :record="$record" variant="dean-review" :show-requester-unit="false" :split-target-unit="true" />
                 </div>
 
                 @if(!empty($record['additional_files']) || (($record['has_student_roster'] ?? false) && $studentRosterUrl))

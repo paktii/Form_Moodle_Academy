@@ -174,6 +174,23 @@ class ServiceRequestWorkflowService
                 ),
                 'execution_detail' => $this->nullableString($result['execution_detail'] ?? null),
             ]),
+            'CC-CN-02' => $request->ccCn02Detail()->lockForUpdate()->firstOrFail()->update([
+                'execution_detail' => $this->requiredString($result['execution_detail'] ?? null, 'execution_detail is required for CC-CN-02.'),
+            ]),
+            'CC-CN-03' => $request->ccCn03Detail()->lockForUpdate()->firstOrFail()->update([
+                'execution_detail' => $this->requiredString($result['execution_detail'] ?? null, 'execution_detail is required for CC-CN-03.'),
+            ]),
+            'CC-CN-04' => $request->ccCn04Detail()->lockForUpdate()->firstOrFail()->update([
+                'execution_detail' => $this->requiredString($result['execution_detail'] ?? null, 'execution_detail is required for CC-CN-04.'),
+            ]),
+            'CC-CN-05' => $request->ccCn05Detail()->lockForUpdate()->firstOrFail()->update([
+                'assigned_ip_address' => $this->nullableString($result['assigned_ip_address'] ?? null),
+                'execution_detail' => $this->requiredString($result['execution_detail'] ?? null, 'execution_detail is required for CC-CN-05.'),
+            ]),
+            'CC-CN-06' => $request->ccCn06Detail()->lockForUpdate()->firstOrFail()->update([
+                'assigned_ip_address' => $this->nullableString($result['assigned_ip_address'] ?? null),
+                'execution_detail' => $this->requiredString($result['execution_detail'] ?? null, 'execution_detail is required for CC-CN-06.'),
+            ]),
             default => throw new DomainException("Unsupported form type {$request->form_type_code}."),
         };
     }

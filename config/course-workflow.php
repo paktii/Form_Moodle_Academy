@@ -16,10 +16,10 @@ return [
             (int) env('COURSE133_TEST_PERSON_ID', 713796) => env('COURSE133_TEST_EMAIL', 'pakteema@g.swu.ac.th'),
             (int) env('COURSE133_SECOND_TEST_PERSON_ID', 701341) => env('COURSE133_SECOND_TEST_EMAIL', 'suwimon@g.swu.ac.th'),
         ],
-        'schedule_lock_minutes' => max(1, (int) env('COURSE133_NOTIFICATION_LOCK_MINUTES', 5)),
-        'stale_after_minutes' => max(1, (int) env('COURSE133_NOTIFICATION_STALE_MINUTES', 5)),
-        'retry_delay_seconds' => max(1, (int) env('COURSE133_NOTIFICATION_RETRY_SECONDS', 30)),
-        'max_retry_delay_seconds' => max(1, (int) env('COURSE133_NOTIFICATION_MAX_RETRY_SECONDS', 900)),
+        'schedule_lock_minutes' => max(1, (int) env('COURSE133_NOTIFICATION_LOCK_MINUTES', 1)),
+        'stale_after_minutes' => max(1, (int) env('COURSE133_NOTIFICATION_STALE_MINUTES', 1)),
+        'retry_delay_seconds' => max(1, (int) env('COURSE133_NOTIFICATION_RETRY_SECONDS', 15)),
+        'max_retry_delay_seconds' => max(1, (int) env('COURSE133_NOTIFICATION_MAX_RETRY_SECONDS', 120)),
     ],
 
     'ldap' => [

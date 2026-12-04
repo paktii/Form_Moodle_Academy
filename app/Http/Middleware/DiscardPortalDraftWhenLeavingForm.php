@@ -26,6 +26,10 @@ class DiscardPortalDraftWhenLeavingForm
         'website-storage-requests.form',
         'website-storage-requests.save-step',
         'website-storage-requests.clear-step',
+        'network-requests.form',
+        'network-requests.save-step',
+        'network-requests.clear-step',
+        'network-requests.store',
     ];
 
     public function handle(Request $request, Closure $next): Response
@@ -41,12 +45,12 @@ class DiscardPortalDraftWhenLeavingForm
         $preservesDraft = $this->preservesDraft($request);
 
         if ($isRequester && ! $preservesDraft) {
-            foreach (['portal.draft', 'portal.website_draft', 'portal.website_contact_change_draft', 'portal.emeeting_draft', 'portal.website_storage_draft'] as $draftKey) {
+            foreach (['portal.draft', 'portal.website_draft', 'portal.website_contact_change_draft', 'portal.emeeting_draft', 'portal.website_storage_draft', 'portal.network_draft'] as $draftKey) {
                 if ($request->session()->has($draftKey)) {
                     $this->deletePendingFiles($request->session()->get($draftKey, []));
                 }
             }
-            $request->session()->forget(['portal.draft', 'portal.completed', 'portal.website_draft', 'portal.website_completed', 'portal.website_contact_change_draft', 'portal.website_contact_change_completed', 'portal.emeeting_draft', 'portal.emeeting_completed', 'portal.website_storage_draft', 'portal.website_storage_completed']);
+            $request->session()->forget(['portal.draft', 'portal.completed', 'portal.website_draft', 'portal.website_completed', 'portal.website_contact_change_draft', 'portal.website_contact_change_completed', 'portal.emeeting_draft', 'portal.emeeting_completed', 'portal.website_storage_draft', 'portal.website_storage_completed', 'portal.network_draft', 'portal.network_completed']);
         }
 
         $response = $next($request);
@@ -67,7 +71,7 @@ class DiscardPortalDraftWhenLeavingForm
             return true;
         }
 
-        return in_array($routeName, ['requests.document', 'requests.document.download', 'website-requests.document', 'website-requests.document.download', 'website-contact-change-requests.document', 'website-contact-change-requests.document.download', 'emeeting-requests.document', 'emeeting-requests.document.download', 'website-storage-requests.document', 'website-storage-requests.document.download'], true)
+        return in_array($routeName, ['requests.document', 'requests.document.download', 'website-requests.document', 'website-requests.document.download', 'website-contact-change-requests.document', 'website-contact-change-requests.document.download', 'emeeting-requests.document', 'emeeting-requests.document.download', 'website-storage-requests.document', 'website-storage-requests.document.download', 'network-requests.document', 'network-requests.document.download'], true)
             && $request->route('id') === 'draft';
     }
 
@@ -82,6 +86,7 @@ class DiscardPortalDraftWhenLeavingForm
         }
 
         $this->deletePendingFile($draft, 'signed');
+        $this->deletePendingFile($draft, 'network');
     }
 
     private function deletePendingFile(array $file, string $prefix): void
