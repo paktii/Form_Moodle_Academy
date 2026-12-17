@@ -69,6 +69,23 @@ class PersonnelDirectory
     }
 
     /** @return array<int, object> */
+    public function searchActiveByField(string $query, string $field, int $limit = 15): array
+    {
+        $query = trim($query);
+        if ($query === '') {
+            return [];
+        }
+
+        if (! in_array($field, ['first_name', 'last_name'], true)) {
+            return [];
+        }
+
+        return $this->activePeopleByName($query)
+            ->take(max(1, $limit))
+            ->all();
+    }
+
+    /** @return array<int, object> */
     public function searchActiveInDepartment(int $departmentId, string $query, int $limit = 15): array
     {
         $query = $this->normalizedName($query);

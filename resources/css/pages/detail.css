@@ -185,7 +185,7 @@
 
     .officer-result-card {
         display: grid;
-        grid-auto-rows: 1fr;
+        grid-auto-rows: auto;
         align-items: stretch;
         gap: 0;
         min-height: 0;
@@ -215,10 +215,23 @@
         min-width: 0;
         min-height: 56px;
         padding: 12px 16px;
+        font-size: 14px;
     }
 
-    .officer-result-card__detail {
-        font-size: 14px;
+    .officer-result-card__approval {
+        position: relative;
+        align-items: flex-start;
+        line-height: 1.65;
+    }
+
+    .officer-result-card__approval::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        right: 16px;
+        left: 16px;
+        height: 1px;
+        background: #d7dde5;
     }
 
     .officer-result-card__item > .portal-icon {

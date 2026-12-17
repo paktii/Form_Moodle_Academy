@@ -52,11 +52,17 @@ class EmeetingViewTest extends TestCase
         $this->assertStringContainsString('name="action_type" value="NEW_ACCESS"', $stepOne);
         $this->assertStringContainsString('name="action_type" value="CHANGE_CONTACT"', $stepOne);
         $this->assertStringContainsString('data-emeeting-current-contact', $stepOne);
+        $this->assertStringContainsString('data-admin-person-menu-space', $stepOne);
         $this->assertStringContainsString('radio-fieldset emeeting-service-type', $stepOne);
         $this->assertStringContainsString('class="emeeting-current-contact"', $stepOne);
         $this->assertStringContainsString('>ผู้ดูแลเดิม</h3>', $stepOne);
         $this->assertStringContainsString('name="current_contact_first"', $stepOne);
         $this->assertStringContainsString('name="current_contact_last"', $stepOne);
+        $this->assertSame(2, substr_count($stepOne, 'data-admin-person-sync-group="emeeting-current-contact"'));
+        foreach (['first_name', 'last_name'] as $searchField) {
+            $this->assertStringContainsString('data-admin-person-selection-field="'.$searchField.'"', $stepOne);
+            $this->assertStringContainsString('data-admin-person-search-field="'.$searchField.'"', $stepOne);
+        }
         $this->assertStringContainsString('data-emeeting-current-contact', $newAccessStepOne);
         $this->assertMatchesRegularExpression('/name="current_contact_first"[^>]*value=""[^>]*disabled/', $newAccessStepOne);
         $this->assertMatchesRegularExpression('/name="current_contact_last"[^>]*value=""[^>]*disabled/', $newAccessStepOne);

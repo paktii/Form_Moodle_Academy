@@ -106,9 +106,10 @@ class ServiceRequestWorkflowService
     {
         $snapshot = ServiceRequest::query()->findOrFail($requestId);
         $requester = $this->recipientResolver->requester($snapshot);
+        $headRecipients = $this->recipientResolver->formHeadRecipients($snapshot);
         $reason = $this->requiredString($reason, 'A rejection reason is required.');
 
-        return DB::connection('course133')->transaction(function () use ($requestId, $officerPersId, $reason, $requester) {
+        return DB::connection('course133')->transaction(function () use ($requestId, $officerPersId, $reason, $requester, $headRecipients) {
             $request = $this->lockedRequest($requestId, 'UNDER_OFFICER_REVIEW');
 
             OfficerReview::query()->create([
@@ -120,6 +121,7 @@ class ServiceRequestWorkflowService
 
             $this->transition($request, 'REJECTED', $officerPersId, 'OFFICER', $reason);
             $this->queueNotifications($request, 'REQUEST_REJECTED', [$requester]);
+            $this->queueNotifications($request, 'REQUEST_REJECTED_FORM_HEAD', $headRecipients);
 
             return $request;
         });

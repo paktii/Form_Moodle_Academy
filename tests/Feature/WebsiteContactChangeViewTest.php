@@ -41,6 +41,11 @@ class WebsiteContactChangeViewTest extends TestCase
         $this->assertStringContainsString('name="website_name"', $stepOne);
         $this->assertStringContainsString('name="domain_url"', $stepOne);
         $this->assertStringContainsString('name="current_contact_first"', $stepTwo);
+        $this->assertSame(2, substr_count($stepTwo, 'data-admin-person-sync-group="website-current-contact"'));
+        foreach (['first_name', 'last_name'] as $searchField) {
+            $this->assertStringContainsString('data-admin-person-selection-field="'.$searchField.'"', $stepTwo);
+            $this->assertStringContainsString('data-admin-person-search-field="'.$searchField.'"', $stepTwo);
+        }
         $this->assertStringContainsString('name="new_contact_first"', $stepTwo);
         $this->assertStringContainsString('name="new_contact_email"', $stepTwo);
         $this->assertMatchesRegularExpression('/name="new_contact_first"[^>]*value="ผู้ยื่น"/', $stepTwo);

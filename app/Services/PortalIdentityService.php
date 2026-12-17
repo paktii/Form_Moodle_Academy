@@ -24,7 +24,37 @@ class PortalIdentityService
             return null;
         }
 
-        $email = $this->personnelDirectory->email($person);
+        return $this->actorForPerson($person);
+    }
+
+    public function authenticateGoogle(string $email): ?array
+    {
+        $email = strtolower(trim($email));
+        $allowedDomain = strtolower((string) config('services.google.allowed_domain', 'g.swu.ac.th'));
+
+        if (! str_ends_with($email, '@'.$allowedDomain)) {
+            return null;
+        }
+
+        $buasriId = strstr($email, '@', true);
+        $person = $this->personnelDirectory->findActiveByBuasriId($buasriId);
+
+        if ($person === null) {
+            return null;
+        }
+
+        $directoryEmail = $this->personnelDirectory->email($person);
+
+        if ($directoryEmail === null || strtolower($directoryEmail) !== $email) {
+            return null;
+        }
+
+        return $this->actorForPerson($person, $directoryEmail);
+    }
+
+    private function actorForPerson(object $person, ?string $email = null): array
+    {
+        $email ??= $this->personnelDirectory->email($person);
 
         if ($email === null) {
             throw new RuntimeException('The authenticated person has no valid Google Workspace account in the SWU MIS API.');
@@ -32,6 +62,8 @@ class PortalIdentityService
 
         $roleCodes = $this->roleCodesForPerson((int) $person->person_id);
         $role = $this->roleFromCodes($roleCodes);
+        $hasAdminRole = $roleCodes->contains('ADMIN');
+        $hasOfficerRole = $hasAdminRole || $roleCodes->contains('OFFICER');
 
         return [
             'pers_id' => (int) $person->person_id,
@@ -46,8 +78,8 @@ class PortalIdentityService
             },
             'role' => $role,
             'available_roles' => collect(['user'])
-                ->when($roleCodes->contains('OFFICER'), fn($roles) => $roles->push('officer'))
-                ->when($roleCodes->contains('ADMIN'), fn($roles) => $roles->push('admin'))
+                ->when($hasOfficerRole, fn($roles) => $roles->push('officer'))
+                ->when($hasAdminRole, fn($roles) => $roles->push('admin'))
                 ->all(),
         ];
     }
@@ -75,11 +107,7 @@ class PortalIdentityService
 
     private function roleFromCodes($roleCodes): string
     {
-        if ($roleCodes->contains('ADMIN')) {
-            return 'admin';
-        }
-
-        if ($roleCodes->contains('OFFICER')) {
+        if ($roleCodes->contains('ADMIN') || $roleCodes->contains('OFFICER')) {
             return 'officer';
         }
 

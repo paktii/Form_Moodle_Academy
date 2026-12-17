@@ -4,31 +4,23 @@ let pdfJsPromise;
 const portalTabRoleKey = 'portal.devTabRole';
 const portalTabRoleParameter = '_portal_role';
 const validPortalTabRoles = ['user', 'officer', 'admin'];
-const loginRoleSwitcher = document.querySelector('.login-role-switcher');
-
-loginRoleSwitcher?.closest('form')?.addEventListener('submit', () => {
-    const selectedRole = loginRoleSwitcher.querySelector('input[name="login_role"]:checked')?.value;
-    if (validPortalTabRoles.includes(selectedRole)) {
-        sessionStorage.setItem(portalTabRoleKey, selectedRole);
-    } else {
-        sessionStorage.removeItem(portalTabRoleKey);
-    }
-});
 
 const portalTabRoleMeta = document.querySelector('meta[name="portal-tab-role"]');
-let portalTabRole = sessionStorage.getItem(portalTabRoleKey);
-if (portalTabRoleMeta && !validPortalTabRoles.includes(portalTabRole)) {
-    portalTabRole = portalTabRoleMeta.content;
-    if (validPortalTabRoles.includes(portalTabRole)) {
-        sessionStorage.setItem(portalTabRoleKey, portalTabRole);
-    }
+const portalTabRoleFromUrl = new URL(window.location.href).searchParams.get(portalTabRoleParameter);
+let portalTabRole = validPortalTabRoles.includes(portalTabRoleFromUrl)
+    ? portalTabRoleFromUrl
+    : (validPortalTabRoles.includes(portalTabRoleMeta?.content)
+        ? portalTabRoleMeta.content
+        : sessionStorage.getItem(portalTabRoleKey));
+if (portalTabRoleMeta && validPortalTabRoles.includes(portalTabRole)) {
+    sessionStorage.setItem(portalTabRoleKey, portalTabRole);
 }
 
 function addPortalTabRole(url) {
     const scopedUrl = new URL(url, window.location.href);
     if (!portalTabRoleMeta || !validPortalTabRoles.includes(portalTabRole)) return scopedUrl;
 
-    if (scopedUrl.origin === window.location.origin) {
+    if (scopedUrl.origin === window.location.origin && !scopedUrl.searchParams.has(portalTabRoleParameter)) {
         scopedUrl.searchParams.set(portalTabRoleParameter, portalTabRole);
     }
 
@@ -132,9 +124,7 @@ requesterSidebarGroups.forEach((group) => {
     const toggle = group.querySelector('[data-requester-sidebar-group-toggle]');
     toggle?.addEventListener('click', () => {
         const shouldExpand = toggle.getAttribute('aria-expanded') !== 'true';
-        requesterSidebarGroups.forEach((candidate) => {
-            setRequesterSidebarGroup(candidate, shouldExpand && candidate === group, true);
-        });
+        setRequesterSidebarGroup(group, shouldExpand, true);
     });
 });
 
@@ -416,8 +406,8 @@ if (portalActionResultDialog) {
                 submissionDialog?.remove();
             }
             const successRedirectUrl = payload.redirect_url || form.dataset.successRedirect;
-            pendingReload = removeAfterSuccess;
-            pendingRedirectUrl = !removeAfterSuccess && successRedirectUrl
+            pendingReload = removeAfterSuccess || form.hasAttribute('data-reload-after-success');
+            pendingRedirectUrl = !pendingReload && successRedirectUrl
                 ? addPortalTabRole(successRedirectUrl).toString()
                 : null;
         } catch (error) {
@@ -753,6 +743,11 @@ document.querySelectorAll('[data-emeeting-current-contact]').forEach((section) =
             control.disabled = !isChangeContact;
             if (!isChangeContact) control.value = '';
         });
+        if (!isChangeContact) {
+            section.querySelectorAll('[data-admin-person-menu]').forEach((menu) => { menu.hidden = true; });
+            section.querySelectorAll('[data-admin-person-input]').forEach((input) => input.setAttribute('aria-expanded', 'false'));
+            section.style.setProperty('--admin-person-menu-space', '0px');
+        }
         requiredIndicators.forEach((indicator) => {
             indicator.hidden = !isChangeContact;
         });
@@ -803,40 +798,26 @@ if (networkItemModeControls.length && networkSingleItemFields.length) {
 }
 
 const groupMailChangeTypeField = document.querySelector('[data-group-mail-change-type]');
-const groupMailCurrentField = document.querySelector('[data-group-mail-change-current]');
-const groupMailRenameField = document.querySelector('[data-group-mail-change-rename]');
-const groupMailAdminFields = document.querySelector('[data-group-mail-change-admin]');
-if (groupMailChangeTypeField && groupMailCurrentField && groupMailRenameField && groupMailAdminFields) {
-    const groupMailChangeTypeControls = [...groupMailChangeTypeField.querySelectorAll('input[name="change_type"]')];
-    const currentGroupMailInput = groupMailCurrentField.querySelector('input[name="current_group_mail"]');
-    const currentGroupMailIndicator = groupMailCurrentField.querySelector('[data-required-indicator]');
-    const newGroupMailInput = groupMailRenameField.querySelector('input[name="new_group_mail"]');
-    const requiredIndicator = groupMailRenameField.querySelector('[data-required-indicator]');
-    const newAdminInputs = [...groupMailAdminFields.querySelectorAll('input')];
+const groupMailChangeSections = [...document.querySelectorAll('[data-group-mail-change-section]')];
+if (groupMailChangeTypeField && groupMailChangeSections.length) {
+    const groupMailChangeTypeControls = [...groupMailChangeTypeField.querySelectorAll('input[name="change_types[]"]')];
     const updateGroupMailChangeFields = () => {
-        const selectedChangeType = groupMailChangeTypeControls.find((control) => control.checked)?.value ?? '';
-        const isRename = selectedChangeType === 'RENAME';
-        const isChangeAdmin = selectedChangeType === 'CHANGE_ADMIN';
-        const needsCurrentGroupMail = isRename || selectedChangeType === 'CANCEL';
-        groupMailCurrentField.hidden = !needsCurrentGroupMail;
-        groupMailCurrentField.classList.toggle('col-span-full', !isRename);
-        groupMailRenameField.hidden = !isRename;
-        groupMailAdminFields.hidden = !isChangeAdmin;
-        if (currentGroupMailInput) {
-            currentGroupMailInput.required = needsCurrentGroupMail;
-            if (!needsCurrentGroupMail) currentGroupMailInput.value = '';
-        }
-        if (currentGroupMailIndicator) currentGroupMailIndicator.hidden = !needsCurrentGroupMail;
-        if (newGroupMailInput) {
-            newGroupMailInput.required = isRename;
-            if (!isRename) newGroupMailInput.value = '';
-        }
-        if (requiredIndicator) requiredIndicator.hidden = !isRename;
-        newAdminInputs.forEach((input) => {
-            input.required = isChangeAdmin;
-            if (!isChangeAdmin) input.value = '';
-            const indicator = input.closest('.form-label')?.querySelector('[data-required-indicator]');
-            if (indicator) indicator.hidden = !isChangeAdmin;
+        const selectedChangeTypes = groupMailChangeTypeControls.filter((control) => control.checked).map((control) => control.value);
+        groupMailChangeTypeControls.forEach((control, index) => {
+            control.required = selectedChangeTypes.length === 0 && index === 0;
+        });
+
+        let visibleSectionIndex = 0;
+        groupMailChangeSections.forEach((section) => {
+            const isSelected = selectedChangeTypes.includes(section.dataset.groupMailChangeSection);
+            section.hidden = !isSelected;
+            section.classList.toggle('group-mail-change-section--divided', isSelected && visibleSectionIndex > 0);
+            section.querySelectorAll('input').forEach((input) => {
+                input.disabled = !isSelected;
+                input.required = isSelected;
+                if (!isSelected) input.value = '';
+            });
+            if (isSelected) visibleSectionIndex += 1;
         });
     };
 
@@ -923,8 +904,8 @@ document.querySelectorAll('[data-searchable-select]').forEach((field) => {
 
     function updateControls() {
         const hasText = input.value.trim() !== '';
-        arrow.hidden = hasText;
-        clear.hidden = !hasText;
+        arrow.hidden = hasText || input.readOnly;
+        clear.hidden = !hasText || input.readOnly;
     }
 
     function openMenu() {
@@ -1202,6 +1183,11 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
     const form = field.closest('form');
     const dependencyName = field.dataset.adminPersonDependsOn;
     const dependency = dependencyName ? form?.querySelector(`[name="${dependencyName}"]`) : null;
+    const fillPrefix = field.dataset.adminPersonFillPrefix;
+    const selectionField = field.dataset.adminPersonSelectionField;
+    const searchField = field.dataset.adminPersonSearchField;
+    const syncGroup = field.dataset.adminPersonSyncGroup;
+    const menuSpace = field.closest('[data-admin-person-menu-space]');
     const defaultPlaceholder = input.dataset.defaultPlaceholder || input.placeholder;
     const dependencyPlaceholder = input.dataset.dependencyPlaceholder || defaultPlaceholder;
     let debounceTimer;
@@ -1212,22 +1198,103 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         return [...menu.querySelectorAll('[data-admin-person-option]')];
     }
 
+    function updateMenuSpace() {
+        if (!menuSpace) return;
+        const openMenus = [...menuSpace.querySelectorAll('[data-admin-person-menu]:not([hidden])')];
+        const menuHeight = openMenus.reduce((height, openMenu) => Math.max(height, openMenu.offsetHeight), 0);
+        menuSpace.style.setProperty('--admin-person-menu-space', menuHeight > 0 ? `${menuHeight + 12}px` : '0px');
+    }
+
     function updateControls() {
         const hasText = input.value.trim() !== '';
         arrow.hidden = hasText;
         clear.hidden = !hasText;
     }
 
+    function syncedFields() {
+        if (!syncGroup) return [field];
+        return [...document.querySelectorAll('[data-admin-person-search]')]
+            .filter((candidate) => candidate.dataset.adminPersonSyncGroup === syncGroup);
+    }
+
+    function selectedValueInput() {
+        return value || syncedFields()
+            .map((candidate) => candidate.querySelector('[data-admin-person-value]'))
+            .find(Boolean);
+    }
+
+    function selectedValue() {
+        return selectedValueInput()?.value || '';
+    }
+
+    function updateSyncedControls(candidate) {
+        const candidateInput = candidate.querySelector('[data-admin-person-input]');
+        const candidateArrow = candidate.querySelector('[data-admin-person-arrow]');
+        const candidateClear = candidate.querySelector('[data-admin-person-clear]');
+        const hasText = candidateInput?.value.trim() !== '';
+        if (candidateArrow) candidateArrow.hidden = hasText || candidateInput?.readOnly;
+        if (candidateClear) candidateClear.hidden = !hasText || candidateInput?.readOnly;
+    }
+
+    function closeSyncedMenu(candidate) {
+        const candidateInput = candidate.querySelector('[data-admin-person-input]');
+        const candidateMenu = candidate.querySelector('[data-admin-person-menu]');
+        if (candidateMenu) candidateMenu.hidden = true;
+        candidateInput?.setAttribute('aria-expanded', 'false');
+        candidateInput?.removeAttribute('aria-activedescendant');
+    }
+
+    function clearSyncedSelection(preserveInput = null) {
+        syncedFields().forEach((candidate) => {
+            const candidateInput = candidate.querySelector('[data-admin-person-input]');
+            const candidateValue = candidate.querySelector('[data-admin-person-value]');
+            if (candidateInput && candidateInput !== preserveInput) candidateInput.value = '';
+            if (candidateValue) candidateValue.value = '';
+            candidateInput?.setCustomValidity('');
+            updateSyncedControls(candidate);
+            closeSyncedMenu(candidate);
+        });
+
+        ['position', 'email'].forEach((fieldName) => {
+            const readonlyInput = fillPrefix && form
+                ? form.elements.namedItem(`${fillPrefix}_${fieldName}`)
+                : null;
+            if (readonlyInput instanceof HTMLInputElement) readonlyInput.value = '';
+        });
+    }
+
+    function syncSelectedPerson(person) {
+        syncedFields().forEach((candidate) => {
+            const candidateInput = candidate.querySelector('[data-admin-person-input]');
+            const candidateValue = candidate.querySelector('[data-admin-person-value]');
+            const candidateSelectionField = candidate.dataset.adminPersonSelectionField;
+            if (candidateInput) candidateInput.value = person?.[candidateSelectionField] || '';
+            if (candidateValue) candidateValue.value = person?.value || '';
+            candidateInput?.setCustomValidity('');
+            updateSyncedControls(candidate);
+            closeSyncedMenu(candidate);
+        });
+
+        ['position', 'email'].forEach((fieldName) => {
+            const readonlyInput = fillPrefix && form
+                ? form.elements.namedItem(`${fillPrefix}_${fieldName}`)
+                : null;
+            if (readonlyInput instanceof HTMLInputElement) readonlyInput.value = person?.[fieldName] || '';
+        });
+    }
+
     function openMenu() {
-        if (input.disabled) return;
+        if (input.disabled || input.readOnly) return;
         menu.hidden = false;
         input.setAttribute('aria-expanded', 'true');
+        requestAnimationFrame(updateMenuSpace);
     }
 
     function closeMenu() {
         menu.hidden = true;
         input.setAttribute('aria-expanded', 'false');
         setActive(-1);
+        requestAnimationFrame(updateMenuSpace);
     }
 
     function setActive(index) {
@@ -1243,9 +1310,32 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         }
     }
 
+    function fillPersonFields(person = null) {
+        if (!fillPrefix || !form) return;
+        const values = {
+            first: person?.first_name || '',
+            last: person?.last_name || '',
+            position: person?.position || '',
+            email: person?.email || '',
+        };
+        Object.entries(values).forEach(([suffix, fieldValue]) => {
+            const target = form.elements.namedItem(`${fillPrefix}_${suffix}`);
+            if (!(target instanceof HTMLInputElement)) return;
+            target.value = fieldValue;
+            target.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    }
+
     function selectPerson(option) {
-        input.value = option.dataset.personLabel;
-        value.value = option.dataset.value;
+        if (syncGroup) {
+            syncSelectedPerson(option.personData);
+        } else {
+            input.value = selectionField
+                ? (option.personData?.[selectionField] || option.dataset.personLabel)
+                : option.dataset.personLabel;
+            if (value) value.value = option.dataset.value;
+            fillPersonFields(option.personData);
+        }
         input.setCustomValidity('');
         updateControls();
         closeMenu();
@@ -1263,7 +1353,10 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         option.setAttribute('aria-selected', 'false');
         option.dataset.adminPersonOption = '';
         option.dataset.value = person.value;
-        option.dataset.personLabel = `${person.name} (${person.buasri_id})`;
+        option.dataset.personLabel = selectionField
+            ? (person[selectionField] || '')
+            : `${person.name} (${person.buasri_id})`;
+        option.personData = person;
         name.textContent = person.name;
         detail.textContent = [person.buasri_id, person.department].filter(Boolean).join(' • ');
         option.append(name, detail);
@@ -1280,6 +1373,7 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         status.hidden = results.length > 0;
         setActive(-1);
         openMenu();
+        requestAnimationFrame(updateMenuSpace);
     }
 
     async function searchPeople(query) {
@@ -1293,6 +1387,7 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         try {
             const url = addPortalTabRole(field.dataset.searchUrl);
             url.searchParams.set('q', query);
+            if (searchField) url.searchParams.set('field', searchField);
             if (dependency) url.searchParams.set('target_dept_id', dependency.value);
             const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
             if (!response.ok) throw new Error(`Personnel search failed with status ${response.status}`);
@@ -1307,7 +1402,12 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
     }
 
     input.addEventListener('input', () => {
-        value.value = '';
+        if (syncGroup) {
+            clearSyncedSelection(input);
+        } else {
+            if (value) value.value = '';
+            fillPersonFields();
+        }
         input.setCustomValidity('');
         updateControls();
         clearTimeout(debounceTimer);
@@ -1324,7 +1424,16 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
     });
 
     input.addEventListener('focus', () => {
-        if (input.value.trim().length >= 2 && value.value === '') searchPeople(input.value.trim());
+        if (input.readOnly) {
+            closeMenu();
+            return;
+        }
+        if (input.value.trim().length >= 2 && selectedValue() === '') searchPeople(input.value.trim());
+    });
+
+    input.addEventListener('change', () => {
+        updateControls();
+        if (input.readOnly) closeMenu();
     });
 
     input.addEventListener('keydown', (event) => {
@@ -1345,8 +1454,14 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
     });
 
     clear.addEventListener('click', () => {
-        input.value = '';
-        value.value = '';
+        if (input.readOnly) return;
+        if (syncGroup) {
+            clearSyncedSelection();
+        } else {
+            input.value = '';
+            if (value) value.value = '';
+            fillPersonFields();
+        }
         input.setCustomValidity('');
         updateControls();
         closeMenu();
@@ -1358,7 +1473,8 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
         const enabled = dependency.value !== '';
         if (clearSelection) {
             input.value = '';
-            value.value = '';
+            if (value) value.value = '';
+            fillPersonFields();
             input.setCustomValidity('');
             menu.querySelectorAll('[data-admin-person-option]').forEach((option) => option.remove());
             closeMenu();
@@ -1371,7 +1487,8 @@ document.querySelectorAll('[data-admin-person-search]').forEach((field) => {
     dependency?.addEventListener('change', () => syncDependency(true));
 
     form?.addEventListener('submit', (event) => {
-        if (!input.required || input.disabled || value.value !== '') return;
+        if (event.submitter?.formNoValidate || event.submitter?.value === 'back') return;
+        if (!input.required || input.disabled || selectedValue() !== '') return;
         event.preventDefault();
         input.setCustomValidity('กรุณาเลือกบุคลากรจากรายการค้นหา');
         input.reportValidity();
@@ -2973,18 +3090,19 @@ document.querySelectorAll('[data-group-mail-admin-copy]').forEach((button) => {
         if (!(source instanceof HTMLInputElement) || !(target instanceof HTMLInputElement)) return null;
         target.dataset.groupMailAdminField = '';
 
-        return { source, target };
+        return { source, target, alwaysReadOnly: target.readOnly };
     }).filter(Boolean);
 
     const isUsingCoordinator = () => button.getAttribute('aria-pressed') === 'true';
 
     const syncAdminFields = ({ clear = false } = {}) => {
         const active = isUsingCoordinator();
-        fieldPairs.forEach(({ source, target }) => {
+        fieldPairs.forEach(({ source, target, alwaysReadOnly }) => {
             if (active) target.value = source.value;
             if (clear) target.value = '';
-            target.readOnly = active;
-            target.setAttribute('aria-readonly', active ? 'true' : 'false');
+            target.readOnly = active || alwaysReadOnly;
+            target.setAttribute('aria-readonly', target.readOnly ? 'true' : 'false');
+            target.dispatchEvent(new Event('change', { bubbles: true }));
         });
         if (label) {
             label.textContent = active

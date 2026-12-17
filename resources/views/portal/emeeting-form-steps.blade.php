@@ -23,11 +23,39 @@ $documentDownloadFilename = $requestCode !== '' ? "CC-ITED-05_{$requestCode}.pdf
                                 <label><input type="radio" name="action_type" value="NEW_ACCESS" @checked($value('action_type') === 'NEW_ACCESS') required>ขอสิทธิ์ผู้ดูแล</label>
                                 <label><input type="radio" name="action_type" value="CHANGE_CONTACT" @checked($value('action_type') === 'CHANGE_CONTACT') required>เปลี่ยนแปลงสิทธิ์ผู้ดูแล</label>
                             </div>
-                            <section class="emeeting-current-contact" data-emeeting-current-contact>
+                            <section class="emeeting-current-contact" data-emeeting-current-contact data-admin-person-menu-space>
                                 <h3 class="website-contact-change-subheading">ผู้ดูแลเดิม</h3>
                                 <div class="form-grid">
-                                    <x-portal-field name="current_contact_first" label="ชื่อ" :value="$isChangeContact ? $value('current_contact_first') : ''" placeholder="ระบุชื่อผู้ดูแลเดิม" :required="$isChangeContact" :disabled="!$isChangeContact" />
-                                    <x-portal-field name="current_contact_last" label="นามสกุล" :value="$isChangeContact ? $value('current_contact_last') : ''" placeholder="ระบุนามสกุลผู้ดูแลเดิม" :required="$isChangeContact" :disabled="!$isChangeContact" />
+                                    <x-admin-person-search
+                                        name="current_contact_buasri_id"
+                                        search-name="current_contact_first"
+                                        id="field-emeeting-current-contact-first"
+                                        label="ชื่อ"
+                                        placeholder="พิมพ์ค้นหาชื่อ"
+                                        :search-url="route('requests.personnel.search')"
+                                        :value="$isChangeContact ? $value('current_contact_buasri_id') : ''"
+                                        :search-value="$isChangeContact ? $value('current_contact_first') : ''"
+                                        selection-field="first_name"
+                                        search-field="first_name"
+                                        sync-group="emeeting-current-contact"
+                                        :required="$isChangeContact"
+                                        :disabled="!$isChangeContact"
+                                    />
+                                    <x-admin-person-search
+                                        name="current_contact_buasri_id"
+                                        search-name="current_contact_last"
+                                        id="field-emeeting-current-contact-last"
+                                        label="นามสกุล"
+                                        placeholder="พิมพ์ค้นหานามสกุล"
+                                        :search-url="route('requests.personnel.search')"
+                                        :search-value="$isChangeContact ? $value('current_contact_last') : ''"
+                                        selection-field="last_name"
+                                        search-field="last_name"
+                                        sync-group="emeeting-current-contact"
+                                        :stores-value="false"
+                                        :required="$isChangeContact"
+                                        :disabled="!$isChangeContact"
+                                    />
                                 </div>
                             </section>
                         </fieldset>

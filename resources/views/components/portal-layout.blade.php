@@ -14,7 +14,7 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 
-<body class="portal-page {{ $login ? 'login-page' : '' }} {{ ! $login && $role === 'user' ? 'portal-page--requester' : '' }}">
+<body @class(['portal-page', 'login-page' => $login, 'portal-page--requester' => ! $login && $role === 'user', 'portal-page--request-status' => ! $login && $role === 'user' && request()->routeIs('requests.index')])>
     @php
         $globalErrors = $errors->has('form') ? $errors->get('form') : [];
         $requesterShell = ! $login && $role === 'user';

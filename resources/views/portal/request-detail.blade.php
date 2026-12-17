@@ -94,7 +94,7 @@
             @if($record['student_roster_acknowledged'] && ! $record['student_roster_reopen_requested'])
             <x-portal-modal id="student-roster-reopen-request" title="ยืนยันการขอแก้ไขรายชื่อ">
                 <p class="upload-confirmation__message">ระบบจะส่งคำขอไปยังเจ้าหน้าที่เพื่อเปิดสิทธิ์แก้ไขรายชื่อ<br>คุณต้องการดำเนินการต่อใช่หรือไม่?</p>
-                <form method="post" action="{{ route('requests.student-roster.reopen-request', $record['id']) }}" data-portal-ajax-action>
+                <form method="post" action="{{ route('requests.student-roster.reopen-request', $record['id']) }}" data-portal-ajax-action data-reload-after-success>
                     @csrf
                     <div class="modal-actions upload-confirmation__actions">
                         <x-portal-button type="button" variant="plain" data-close-dialog>ยกเลิก</x-portal-button>
@@ -126,6 +126,7 @@
                 <div class="document-row officer-result-card">
                     <div class="officer-result-card__item officer-result-card__detail"><x-portal-icon name="globe-code" /><span class="document-row__name">@if(in_array($record['form_type_code'], ['CC-CN-05', 'CC-CN-06'], true) && ($record['item_mode'] ?? null) === 'SINGLE')IP Address: @if($record['assigned_ip_address'] ?? null){{ $record['assigned_ip_address'] }}@elseif($isRejected)<span class="muted">—</span>@else<span class="muted">รอเจ้าหน้าที่ดำเนินการ</span>@endif<br>@endif รายละเอียด: <span class="execution-detail-text">@if($record['execution_detail'] ?? null){{ $record['execution_detail'] }}@elseif($isRejected)<span class="muted">—</span>@else<span class="muted">รอเจ้าหน้าที่ดำเนินการ</span>@endif</span></span></div>
                     @foreach($officerResultFiles as $file)<div class="officer-result-card__item officer-result-card__file officer-result-file"><x-portal-icon name="file-text" /><span class="document-row__name">{{ $file['additional_name'] }}</span><x-portal-button :href="route('requests.attachment', ['id' => $record['id'], 'kind' => 'additional', 'document' => $file['document_id']])" variant="secondary" class="document-row__download" :aria-label="'ดาวน์โหลดไฟล์ผลการดำเนินการ '.$file['additional_name']"><x-portal-icon name="download" /><span class="document-row__download-label">ดาวน์โหลด</span></x-portal-button></div>@endforeach
+                    @if(($record['officer_decision'] ?? null) === 'APPROVED')<div class="officer-result-card__item officer-result-card__approval"><x-portal-icon name="calendar-check" /><span class="document-row__name">ได้รับการอนุมัติโดย: {{ $record['officer_name'] ?? '—' }}<br>ตำแหน่ง: {{ filled($record['officer_position'] ?? null) ? $record['officer_position'] : '—' }}<br>วันที่อนุมัติ: {{ $record['officer_reviewed_date'] ?? $record['officer_reviewed_at'] ?? '—' }}<br>เวลาที่อนุมัติ: {{ filled($record['officer_reviewed_time'] ?? null) ? $record['officer_reviewed_time'].' น.' : '—' }}</span></div>@endif
                 </div>
                 @else
                 <div class="officer-result-section__heading"><h3>ผลการสร้างรายวิชา</h3></div>

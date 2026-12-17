@@ -1,4 +1,4 @@
-@props(['step', 'steps', 'data' => [], 'studentRosterSelector' => false, 'studentRosterEnabled' => null, 'rosterFieldName' => 'student_roster_file', 'rosterLabel' => 'ใช้เป็นรายชื่อผู้เรียน', 'showUpload' => true, 'templateDownloadUrl' => null, 'templateDownloadFilename' => null, 'templateInstruction' => 'กรุณาดาวน์โหลด Template และกรอกข้อมูลรายชื่อให้ครบถ้วนก่อนแนบไฟล์', 'templateAriaLabel' => 'ดาวน์โหลด Template รายชื่อ', 'templateDownloadLabel' => 'ดาวน์โหลด Template รายชื่อ', 'templateDownloadLabelSuffix' => null, 'templateDescription' => 'สำหรับกรอกข้อมูลรายชื่อผู้ขอบัญชี Internet ID'])
+@props(['step', 'steps', 'data' => [], 'studentRosterSelector' => false, 'studentRosterEnabled' => null, 'rosterFieldName' => 'student_roster_file', 'rosterLabel' => 'ใช้เป็นรายชื่อผู้เรียน', 'showUpload' => true, 'templateDownloadUrl' => null, 'templateDownloadFilename' => null, 'templateInstruction' => 'กรุณาดาวน์โหลด Template และกรอกข้อมูลรายชื่อให้ครบถ้วนก่อนแนบไฟล์', 'templateInstructionNote' => null, 'templateAriaLabel' => 'ดาวน์โหลด Template รายชื่อ', 'templateDownloadLabel' => 'ดาวน์โหลด Template รายชื่อ', 'templateDownloadLabelSuffix' => null, 'templateDescription' => 'สำหรับกรอกข้อมูลรายชื่อผู้ขอบัญชี Internet ID'])
 <aside class="stepper">
     <h2 class="stepper__title">ขั้นตอนการกรอกข้อมูล</h2>
     <ol class="stepper__list">
@@ -15,7 +15,12 @@
     <section class="stepper-upload">
         <h3><x-portal-icon name="paperclip" />เอกสารเพิ่มเติม</h3>
         @if($templateDownloadUrl)
-            <p class="stepper-template__instruction">{{ $templateInstruction }}</p>
+            <p class="stepper-template__instruction">
+                {{ $templateInstruction }}
+                @isset($templateInstructionNote)
+                    <br>{{ $templateInstructionNote }}
+                @endisset
+            </p>
             <section class="stepper-template" aria-label="{{ $templateAriaLabel }}">
                 <a class="stepper-template__download" href="{{ $templateDownloadUrl }}" download="{{ $templateDownloadFilename }}">
                     <x-portal-icon name="file-down" />

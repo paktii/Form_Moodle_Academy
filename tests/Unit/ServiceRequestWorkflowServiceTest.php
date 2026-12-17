@@ -342,7 +342,7 @@ SQL);
             ->value('execution_detail'));
     }
 
-    public function test_officer_rejection_ends_the_request_and_notifies_the_requester(): void
+    public function test_officer_rejection_ends_the_request_and_notifies_the_requester_and_form_head(): void
     {
         $resolver = Mockery::mock(ServicePortalRecipientResolver::class);
         $resolver->shouldReceive('requester')->once()->andReturn([
@@ -350,6 +350,11 @@ SQL);
             'email' => 'requester@g.swu.ac.th',
             'name' => 'Requester',
         ]);
+        $resolver->shouldReceive('formHeadRecipients')->once()->andReturn([[
+            'pers_id' => 5001,
+            'email' => 'head@g.swu.ac.th',
+            'name' => 'Form Head',
+        ]]);
 
         $request = (new ServiceRequestWorkflowService($resolver))
             ->rejectByOfficer(1, 4001, 'เอกสารไม่ถูกต้อง');
@@ -371,6 +376,11 @@ SQL);
             'request_id' => 1,
             'notification_type_code' => 'REQUEST_REJECTED',
             'recipient_email' => 'requester@g.swu.ac.th',
+        ], 'course133');
+        $this->assertDatabaseHas('service_portal.notification_outbox', [
+            'request_id' => 1,
+            'notification_type_code' => 'REQUEST_REJECTED_FORM_HEAD',
+            'recipient_email' => 'head@g.swu.ac.th',
         ], 'course133');
     }
 

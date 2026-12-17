@@ -34,9 +34,12 @@
     $platform = $record['platform_label'] ?? $record['platform_code'] ?? '';
     $networkPurposeLabels = ['SWITCH' => 'Switch', 'PRINTER' => 'Printer', 'CCTV' => 'CCTV', 'FINGER_SCANNER' => 'เครื่องสแกนนิ้ว', 'PROJECTOR' => 'Projector', 'UPS' => 'UPS', 'OTHER' => 'อื่น ๆ'];
     $networkChangeLabels = ['RENAME' => 'เปลี่ยนชื่อ Group mail', 'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail', 'CANCEL' => 'ยกเลิก Group mail'];
+    $ccCn04ChangeTypes = collect(explode(',', (string) ($record['change_type'] ?? '')))
+        ->filter(fn ($changeType) => array_key_exists($changeType, $networkChangeLabels))
+        ->values();
     $showCcCn04AdminInRequestDetails = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true)
         && $formTypeCode === 'CC-CN-04'
-        && ($record['change_type'] ?? '') === 'CHANGE_ADMIN';
+        && $ccCn04ChangeTypes->contains('CHANGE_ADMIN');
     $showBatchItemLabels = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true) && ($record['item_mode'] ?? '') === 'BATCH';
     $useRequesterServerDetails = in_array($variant, ['summary', 'dean-review', 'officer-detail'], true);
     $networkDetailFields = match ($formTypeCode) {
@@ -56,15 +59,24 @@
             ['วันที่สิ้นสุด', filled($record['service_ends_on'] ?? null) ? $thaiDate($record['service_ends_on']) : 'ไม่มีกำหนด'],
         ],
         'CC-CN-04' => [
-            ['ประเภทการเปลี่ยนแปลง', $networkChangeLabels[$record['change_type'] ?? ''] ?? '', $showCcCn04AdminInRequestDetails || ($record['change_type'] ?? '') === 'RENAME'],
+            ['ประเภทการเปลี่ยนแปลง', $ccCn04ChangeTypes->map(fn ($changeType) => $networkChangeLabels[$changeType])->implode(' / '), true],
+            ...($ccCn04ChangeTypes->contains('RENAME') ? [
+                ['Group mail ปัจจุบัน', filled($record['current_group_mail'] ?? null) ? $record['current_group_mail'].'@g.swu.ac.th' : ''],
+                ['Group mail ใหม่', filled($record['new_group_mail'] ?? null) ? $record['new_group_mail'].'@g.swu.ac.th' : ''],
+            ] : []),
             ...($showCcCn04AdminInRequestDetails ? [
                 ['ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่', $record['new_admin_name'] ?? ''],
                 ['ตำแหน่ง', $record['new_admin_position'] ?? ''],
                 ['E-mail', $record['new_admin_email'] ?? ''],
                 ['โทรศัพท์', $record['new_admin_phone'] ?? ''],
             ] : []),
-            ...(($record['change_type'] ?? '') !== 'CHANGE_ADMIN' ? [['Group mail', ($record['current_group_mail'] ?? '').'@g.swu.ac.th']] : []),
-            ...(($record['change_type'] ?? '') === 'RENAME' ? [['Group mail ใหม่', ($record['new_group_mail'] ?? '').'@g.swu.ac.th']] : []),
+            ...($ccCn04ChangeTypes->contains('CANCEL') ? [[
+                'Group mail ที่ต้องการยกเลิก',
+                filled($record['cancel_group_mail'] ?? $record['current_group_mail'] ?? null)
+                    ? ($record['cancel_group_mail'] ?? $record['current_group_mail']).'@g.swu.ac.th'
+                    : '',
+                in_array($variant, ['dean-review', 'officer-detail'], true),
+            ]] : []),
             ['วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก', $record['change_purpose'] ?? $record['reason'] ?? '', true, true],
         ],
         'CC-CN-05' => [

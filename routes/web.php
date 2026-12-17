@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Route;
 Route::controller(PortalController::class)->middleware('portal.draft.lifecycle')->group(function () {
     Route::get('/login', 'login')->name('login');
     Route::post('/login', 'enter')->middleware('throttle:portal-login')->name('login.enter');
+    Route::get('/auth/google', 'redirectToGoogle')->middleware('throttle:portal-login')->name('auth.google.redirect');
+    Route::get('/auth/google/callback', 'handleGoogleCallback')->middleware('throttle:portal-login')->name('auth.google.callback');
     Route::post('/logout', 'logout')->name('logout');
 
     Route::get('/dean/reviews/{id}', 'deanReviewConfirmation')
@@ -78,9 +80,10 @@ Route::controller(PortalController::class)->middleware('portal.draft.lifecycle')
         Route::post('/request/{id}/student-roster/reopen-request', 'requestStudentRosterReopen')->whereNumber('id')->name('requests.student-roster.reopen-request');
     });
 
+    Route::get('/officer/reports', 'officerReport')->middleware('portal.role:officer,admin')->name('officer.reports');
+
     Route::middleware('portal.role:officer')->group(function () {
         Route::get('/officer/reviews', 'index')->defaults('role', 'officer')->name('officer.reviews');
-        Route::get('/officer/reports', 'officerReport')->name('officer.reports');
         Route::get('/officer/reviews/{id}', 'detail')->defaults('role', 'officer')->whereNumber('id')->name('officer.show');
         Route::post('/officer/reviews/{id}', 'review')->whereNumber('id')->name('officer.review');
         Route::post('/officer/reviews/{id}/result', 'updateResult')->whereNumber('id')->name('officer.result.update');

@@ -21,8 +21,34 @@ $documentDownloadFilename = $requestCode !== '' ? "CC-ITED-02_{$requestCode}.pdf
                     @elseif($step === 2)
                         <h3 class="website-contact-change-subheading">ผู้ดูแลเว็บไซต์เดิม</h3>
                         <div class="form-grid">
-                            <x-portal-field name="current_contact_first" label="ชื่อ" :value="$value('current_contact_first')" placeholder="ระบุชื่อ" :required="true" />
-                            <x-portal-field name="current_contact_last" label="นามสกุล" :value="$value('current_contact_last')" placeholder="ระบุนามสกุล" :required="true" />
+                            <x-admin-person-search
+                                name="current_contact_buasri_id"
+                                search-name="current_contact_first"
+                                id="field-current-contact-first"
+                                label="ชื่อ"
+                                placeholder="พิมพ์ค้นหาชื่อ"
+                                :search-url="route('requests.personnel.search')"
+                                :value="$value('current_contact_buasri_id')"
+                                :search-value="$value('current_contact_first')"
+                                selection-field="first_name"
+                                search-field="first_name"
+                                sync-group="website-current-contact"
+                                :required="true"
+                            />
+                            <x-admin-person-search
+                                name="current_contact_buasri_id"
+                                search-name="current_contact_last"
+                                id="field-current-contact-last"
+                                label="นามสกุล"
+                                placeholder="พิมพ์ค้นหานามสกุล"
+                                :search-url="route('requests.personnel.search')"
+                                :search-value="$value('current_contact_last')"
+                                selection-field="last_name"
+                                search-field="last_name"
+                                sync-group="website-current-contact"
+                                :stores-value="false"
+                                :required="true"
+                            />
                         </div>
                         <h3 class="website-contact-change-subheading">ผู้ดูแลเว็บไซต์คนใหม่</h3>
                         <div class="form-grid">

@@ -3,8 +3,6 @@
 return [
     'moodle_url' => env('COURSE133_MOODLE_URL', 'https://academy.swu.ac.th'),
 
-    'dev_role_switcher' => (bool) env('PORTAL_DEV_ROLE_SWITCHER', false),
-
     'dean' => [
         'review_link_months' => max(1, (int) env('COURSE133_DEAN_REVIEW_LINK_MONTHS', 1)),
     ],

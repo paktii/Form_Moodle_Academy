@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Laravel\Socialite\Facades\Socialite;
 use setasign\Fpdi\Fpdi;
 use setasign\Fpdi\PdfParser\StreamReader;
 use Symfony\Component\HttpFoundation\HeaderUtils;
@@ -49,16 +50,28 @@ class PortalController extends Controller
     {
         $data = $request->validate([
             'q' => ['required', 'string', 'min:2', 'max:200'],
+            'field' => ['nullable', Rule::in(['first_name', 'last_name'])],
         ]);
 
-        $results = collect($this->personnelDirectory->searchActive($data['q']))
-            ->map(fn (object $person) => [
-                'value' => (string) $person->buasri_id,
-                'name' => $this->personnelDirectory->name($person),
-                'buasri_id' => (string) $person->buasri_id,
-                'department' => trim((string) $person->division),
-                'person_id' => (int) $person->person_id,
-            ])
+        $people = filled($data['field'] ?? null)
+            ? $this->personnelDirectory->searchActiveByField($data['q'], $data['field'])
+            : $this->personnelDirectory->searchActive($data['q']);
+        $results = collect($people)
+            ->map(function (object $person): array {
+                $defaults = $this->personnelDirectory->coordinatorDefaults($person);
+
+                return [
+                    'value' => (string) $person->buasri_id,
+                    'name' => $this->personnelDirectory->name($person),
+                    'buasri_id' => (string) $person->buasri_id,
+                    'department' => trim((string) $person->division),
+                    'person_id' => (int) $person->person_id,
+                    'first_name' => $defaults['coordinator_first'],
+                    'last_name' => $defaults['coordinator_last'],
+                    'position' => $defaults['coordinator_position'],
+                    'email' => $defaults['coordinator_email'],
+                ];
+            })
             ->values();
 
         return response()->json(['results' => $results]);
@@ -66,11 +79,64 @@ class PortalController extends Controller
 
     public function login(Request $request)
     {
-        if ($request->session()->has('portal.actor') && ! config('course-workflow.dev_role_switcher')) {
+        if ($request->session()->has('portal.actor')) {
             return redirect()->route($this->homeRoute($request->session()->get('portal.actor.role', 'user')));
         }
 
         return view('portal.login');
+    }
+
+    public function redirectToGoogle()
+    {
+        return Socialite::driver('google')
+            ->with([
+                'hd' => config('services.google.allowed_domain'),
+                'prompt' => 'select_account',
+            ])
+            ->redirect();
+    }
+
+    public function handleGoogleCallback(Request $request)
+    {
+        try {
+            $googleUser = Socialite::driver('google')->user();
+        } catch (Throwable $exception) {
+            logger()->warning('Google authentication callback failed.', [
+                'exception_class' => $exception::class,
+            ]);
+
+            return redirect()->route('login')
+                ->withErrors(['auth' => 'ไม่สามารถเข้าสู่ระบบด้วย Google ได้ กรุณาลองใหม่']);
+        }
+
+        $email = Str::lower(trim((string) $googleUser->getEmail()));
+        $claims = $googleUser->getRaw();
+        $allowedDomain = Str::lower((string) config('services.google.allowed_domain', 'g.swu.ac.th'));
+        $hostedDomain = Str::lower(trim((string) ($claims['hd'] ?? '')));
+        $emailVerified = filter_var($claims['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+        if (! $emailVerified || $hostedDomain !== $allowedDomain || ! Str::endsWith($email, '@'.$allowedDomain)) {
+            return redirect()->route('login')
+                ->withErrors(['auth' => 'อนุญาตเฉพาะบัญชี Google Workspace @'.$allowedDomain.' เท่านั้น']);
+        }
+
+        try {
+            $matched = $this->portalIdentityService->authenticateGoogle($email);
+        } catch (Throwable $exception) {
+            logger()->error('Portal identity lookup after Google authentication failed.', [
+                'exception_class' => $exception::class,
+            ]);
+
+            return redirect()->route('login')
+                ->withErrors(['auth' => 'ฐานข้อมูลบุคลากรไม่พร้อมใช้งาน กรุณาลองใหม่ภายหลัง']);
+        }
+
+        if (! $matched) {
+            return redirect()->route('login')
+                ->withErrors(['auth' => 'ไม่พบบัญชีบุคลากรที่ใช้งานอยู่ซึ่งตรงกับ '.$email]);
+        }
+
+        return $this->completePortalLogin($request, $matched);
     }
 
     public function enter(Request $request)
@@ -78,7 +144,6 @@ class PortalController extends Controller
         $credentials = $request->validate([
             'buasri_id' => 'required|string|max:100',
             'password'  => 'required|string|max:255',
-            'login_role' => ['nullable', Rule::in(['user', 'officer', 'admin'])],
         ]);
 
         $buasriId = Str::lower(Str::before(trim($credentials['buasri_id']), '@'));
@@ -104,36 +169,35 @@ class PortalController extends Controller
                 ->withErrors(['buasri_id' => 'Buasri ID หรือรหัสผ่านไม่ถูกต้อง']);
         }
 
-        $requestedRole = config('course-workflow.dev_role_switcher')
-            ? ($credentials['login_role'] ?? null)
-            : null;
-        if ($requestedRole !== null) {
-            if (! in_array($requestedRole, $matched['available_roles'] ?? [], true)) {
-                return back()->withInput($request->only('buasri_id', 'login_role'))
-                    ->withErrors(['login_role' => 'บัญชีนี้ไม่มีสิทธิ์สำหรับบทบาทที่เลือก']);
-            }
+        return $this->completePortalLogin($request, $matched);
+    }
 
-            $matched['role'] = $requestedRole;
-            $matched['label'] = match ($requestedRole) {
-                'admin' => 'ผู้ดูแลระบบ',
-                'officer' => 'เจ้าหน้าที่',
-                default => 'ผู้ใช้งาน',
-            };
-        }
-        if (config('course-workflow.dev_role_switcher')) {
-            $request->session()->put('portal.available_roles', $matched['available_roles'] ?? [$matched['role']]);
-        } else {
-            $request->session()->forget('portal.available_roles');
-        }
+    private function completePortalLogin(Request $request, array $matched)
+    {
+        $reportedRole = $matched['role'] ?? 'user';
+        $availableRoles = collect($matched['available_roles'] ?? match ($reportedRole) {
+            'admin' => ['user', 'officer', 'admin'],
+            'officer' => ['user', 'officer'],
+            default => ['user'],
+        })
+            ->filter(fn($role) => in_array($role, ['user', 'officer', 'admin'], true))
+            ->prepend('user')
+            ->unique()
+            ->values()
+            ->all();
+        $hasAdminRole = in_array('admin', $availableRoles, true);
+        $matched['role'] = in_array('officer', $availableRoles, true) || $hasAdminRole ? 'officer' : 'user';
+        $matched['label'] = $matched['role'] === 'officer' ? 'เจ้าหน้าที่' : 'ผู้ใช้งาน';
         unset($matched['available_roles']);
 
         $request->session()->regenerate();
+        $request->session()->put('portal.available_roles', $availableRoles);
         $request->session()->put('portal.actor', $matched);
 
-        if ($matched['role'] === 'admin') {
+        if ($hasAdminRole) {
             $request->session()->forget('url.intended');
 
-            return redirect()->route('admin.dashboard');
+            return redirect()->route('officer.reviews');
         }
 
         return redirect()->intended(route($this->homeRoute($matched['role'])));
@@ -361,10 +425,22 @@ class PortalController extends Controller
 
     public function officerReport(Request $request)
     {
+        $actor = $this->actor($request);
+        $role = $actor['role'];
+        $availableRoles = $request->session()->get('portal.available_roles', []);
+        $hasAdminAccess = $role === 'admin'
+            || (is_array($availableRoles) && in_array('admin', $availableRoles, true));
         $formTypes = FormType::query()
+            ->when(! $hasAdminAccess, fn ($query) => $query->whereIn('form_type_code',
+                FormOfficerAssignment::query()
+                    ->where('officer_pers_id', (int) $actor['pers_id'])
+                    ->where('is_active', 'Y')
+                    ->select('form_type_code')
+            ))
             ->orderBy('sort_order')
             ->orderBy('form_type_code')
             ->get(['form_type_code', 'short_name_th']);
+        $formTypeCodes = $formTypes->pluck('form_type_code')->all();
         $decisionOptions = [
             'approved' => 'อนุมัติแล้ว',
             'in_progress' => 'กำลังดำเนินการโดยเจ้าหน้าที่',
@@ -388,9 +464,10 @@ class PortalController extends Controller
         $monthStart = Carbon::create($selectedYear, $selectedMonth, 1)->startOfDay();
         $monthEnd = $monthStart->copy()->endOfMonth();
 
-        $countsForPeriod = static function (Carbon $start, Carbon $end) use ($selectedFormType, $selectedDecision) {
+        $countsForPeriod = static function (Carbon $start, Carbon $end) use ($selectedFormType, $selectedDecision, $formTypeCodes) {
             $query = CourseRequest::query()
-                ->select('form_type_code')
+                ->whereIn('form_type_code', $formTypeCodes)
+                ->select('form_type_code', 'target_dept_id')
                 ->selectRaw('COUNT(*) AS request_count')
                 ->when($selectedFormType !== '', fn ($query) => $query->where('form_type_code', $selectedFormType))
                 ->whereBetween('submitted_at', [$start, $end]);
@@ -408,15 +485,25 @@ class PortalController extends Controller
             };
 
             return $query
-                ->groupBy('form_type_code')
-                ->get()
-                ->mapWithKeys(fn (CourseRequest $courseRequest) => [
-                    (string) $courseRequest->form_type_code => (int) $courseRequest->request_count,
-                ]);
+                ->groupBy('form_type_code', 'target_dept_id')
+                ->get();
         };
 
-        $yearCounts = $countsForPeriod($yearStart, $yearEnd);
-        $monthCounts = $countsForPeriod($monthStart, $monthEnd);
+        $yearDepartmentCounts = $countsForPeriod($yearStart, $yearEnd)->groupBy('form_type_code');
+        $monthDepartmentCounts = $countsForPeriod($monthStart, $monthEnd)->groupBy('form_type_code');
+        $yearCounts = $yearDepartmentCounts->map(fn ($rows) => (int) $rows->sum('request_count'));
+        $monthCounts = $monthDepartmentCounts->map(fn ($rows) => (int) $rows->sum('request_count'));
+        $departmentNames = [];
+        $departmentRows = function ($rows) use (&$departmentNames): array {
+            return collect($rows)->map(function (CourseRequest $row) use (&$departmentNames): array {
+                $departmentId = (int) $row->target_dept_id;
+                $departmentNames[$departmentId] ??= $departmentId > 0
+                    ? $this->departmentName($departmentId)
+                    : 'ไม่ระบุคณะ/หน่วยงาน';
+
+                return ['name' => $departmentNames[$departmentId], 'count' => (int) $row->request_count];
+            })->sortByDesc('count')->values()->all();
+        };
         $decisionBreakdownRows = collect();
         if ($selectedDecision === 'all') {
             $decisionBreakdownDefinitions = collect([
@@ -424,8 +511,9 @@ class PortalController extends Controller
                 ['key' => 'officer_rejected', 'label' => 'ไม่อนุมัติโดยเจ้าหน้าที่', 'color' => '#c2410c'],
                 ['key' => 'dean_rejected', 'label' => 'ไม่รับรองโดยผู้รับรองของส่วนงาน', 'color' => '#b42318'],
             ]);
-            $decisionCountsForPeriod = static function (Carbon $start, Carbon $end) use ($selectedFormType) {
+            $decisionCountsForPeriod = static function (Carbon $start, Carbon $end) use ($selectedFormType, $formTypeCodes) {
                 $baseQuery = CourseRequest::query()
+                    ->whereIn('form_type_code', $formTypeCodes)
                     ->when($selectedFormType !== '', fn ($query) => $query->where('form_type_code', $selectedFormType))
                     ->whereBetween('submitted_at', [$start, $end]);
 
@@ -457,12 +545,14 @@ class PortalController extends Controller
                 'color' => $chartColors[$index % count($chartColors)],
                 'year_count' => (int) $yearCounts->get($formType->form_type_code, 0),
                 'month_count' => (int) $monthCounts->get($formType->form_type_code, 0),
+                'year_departments' => $departmentRows($yearDepartmentCounts->get($formType->form_type_code, [])),
+                'month_departments' => $departmentRows($monthDepartmentCounts->get($formType->form_type_code, [])),
             ])
             ->when($selectedFormType !== '', fn ($rows) => $rows->where('code', $selectedFormType))
             ->values();
 
-        $earliestSubmittedAt = CourseRequest::query()->whereNotNull('submitted_at')->min('submitted_at');
-        $latestSubmittedAt = CourseRequest::query()->whereNotNull('submitted_at')->max('submitted_at');
+        $earliestSubmittedAt = CourseRequest::query()->whereIn('form_type_code', $formTypeCodes)->whereNotNull('submitted_at')->min('submitted_at');
+        $latestSubmittedAt = CourseRequest::query()->whereIn('form_type_code', $formTypeCodes)->whereNotNull('submitted_at')->max('submitted_at');
         $earliestYear = $earliestSubmittedAt ? Carbon::parse($earliestSubmittedAt)->year : now()->year;
         $latestYear = max(now()->year, $latestSubmittedAt ? Carbon::parse($latestSubmittedAt)->year : now()->year);
         $availableYears = collect(range($latestYear, $earliestYear))
@@ -485,6 +575,7 @@ class PortalController extends Controller
         $monthShare = $yearTotal > 0 ? round(($monthTotal / $yearTotal) * 100, 1) : 0.0;
 
         return view('portal.officer-report', [
+            'role' => $role,
             'selectedYear' => $selectedYear,
             'selectedMonth' => $selectedMonth,
             'selectedFormType' => $selectedFormType,
@@ -1998,9 +2089,33 @@ class PortalController extends Controller
             $validated['udp_port'] = null;
         }
 
-        if ($formType === 'CC-CN-04' && ($validated['change_type'] ?? null) !== 'CHANGE_ADMIN') {
-            foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $contactKey) {
-                unset($existing[$contactKey]);
+        if ($formType === 'CC-CN-04') {
+            $changeTypes = $this->groupMailChangeTypes($validated['change_types'] ?? []);
+            if (! in_array('RENAME', $changeTypes, true)) {
+                unset($existing['current_group_mail'], $existing['new_group_mail']);
+            }
+            if (! in_array('CHANGE_ADMIN', $changeTypes, true)) {
+                foreach (['new_admin_buasri_id', 'new_admin_person_id', 'new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $contactKey) {
+                    unset($existing[$contactKey]);
+                }
+            } else {
+                $person = $this->personnelDirectory->findActiveByBuasriId($validated['new_admin_buasri_id']);
+                if ($person === null) {
+                    throw ValidationException::withMessages([
+                        'new_admin_buasri_id' => 'ไม่พบบุคลากรที่เลือก กรุณาค้นหาและเลือกใหม่อีกครั้ง',
+                    ]);
+                }
+                $defaults = $this->personnelDirectory->coordinatorDefaults($person);
+                $validated = array_replace($validated, [
+                    'new_admin_person_id' => (int) $person->person_id,
+                    'new_admin_first' => $defaults['coordinator_first'],
+                    'new_admin_last' => $defaults['coordinator_last'],
+                    'new_admin_position' => $defaults['coordinator_position'],
+                    'new_admin_email' => $defaults['coordinator_email'],
+                ]);
+            }
+            if (! in_array('CANCEL', $changeTypes, true)) {
+                unset($existing['cancel_group_mail']);
             }
         }
 
@@ -2270,10 +2385,10 @@ class PortalController extends Controller
                         'is_primary' => true,
                     ]);
                 }
-                if ($formType === 'CC-CN-04' && ($data['change_type'] ?? null) === 'CHANGE_ADMIN') {
+                if ($formType === 'CC-CN-04' && in_array('CHANGE_ADMIN', $this->groupMailChangeTypes($data['change_types'] ?? $data['change_type'] ?? []), true)) {
                     $courseRequest->groupMailAdminContact()->create([
                         'contact_role_code' => 'GROUP_MAIL_ADMIN',
-                        'pers_id' => null,
+                        'pers_id' => (int) $data['new_admin_person_id'],
                         'full_name' => trim($data['new_admin_first'].' '.$data['new_admin_last']),
                         'position_name' => trim($data['new_admin_position']),
                         'email' => trim($data['new_admin_email']),
@@ -2944,6 +3059,7 @@ class PortalController extends Controller
                 $this->queueFormResponsibilityNotifications($courseRequest, 'REQUEST_COMPLETED_FORM_HEAD', 'head', $actor);
             } else {
                 $this->queueNotification($courseRequest, 'REQUEST_REJECTED', $this->requesterRecipient($courseRequest), $actor);
+                $this->queueFormResponsibilityNotifications($courseRequest, 'REQUEST_REJECTED_FORM_HEAD', 'head', $actor);
             }
         });
         } catch (Throwable $exception) {
@@ -2957,7 +3073,7 @@ class PortalController extends Controller
             $request,
             $data['decision'] === 'pass'
                 ? 'อนุมัติและดำเนินการเรียบร้อย'
-                : 'บันทึกผลไม่อนุมัติและแจ้งผู้ยื่นคำร้องแล้ว',
+                : 'บันทึกผลไม่อนุมัติและแจ้งผู้ยื่นคำร้องกับหัวหน้าผู้รับผิดชอบแบบฟอร์มแล้ว',
             route('officer.reviews'),
         );
     }
@@ -4113,7 +4229,10 @@ class PortalController extends Controller
             'dean_decided_time' => $latestDeanReview?->decided_at?->format('H:i'),
             'officer_decision' => $latestReview?->decision,
             'officer_name' => $latestReview ? $this->personName((int) $latestReview->officer_pers_id) : null,
+            'officer_position' => $latestReview ? $this->personPosition((int) $latestReview->officer_pers_id) : null,
             'officer_reviewed_at' => $this->thaiBuddhistDate($latestReview?->reviewed_at),
+            'officer_reviewed_date' => $this->thaiBuddhistDate($latestReview?->reviewed_at),
+            'officer_reviewed_time' => $latestReview?->reviewed_at?->format('H:i'),
             'decision_source' => $latestHistory?->change_source,
             'change_purpose' => $courseRequest->form_type_code === 'CC-CN-04' ? $detail?->reason : null,
             'reason' => $reason,
@@ -4499,9 +4618,12 @@ class PortalController extends Controller
             'request_id' => $courseRequest->request_id,
             'document_type' => $type,
             'storage_key' => $data[$prefix . '_path'],
-            'original_filename' => $type === 'SIGNED_FORM'
-                ? $this->requestDocumentFilename($courseRequest->request_no, $courseRequest->form_type_code)
-                : $data[$prefix . '_name'],
+            'original_filename' => match ($type) {
+                'SIGNED_FORM' => $this->requestDocumentFilename($courseRequest->request_no, $courseRequest->form_type_code),
+                'CN02_ACCOUNT_LIST', 'CN05_DEVICE_LIST', 'CN06_SERVER_LIST'
+                    => $this->networkListDocumentFilename($type, $courseRequest->request_no, $data[$prefix . '_name']),
+                default => $data[$prefix . '_name'],
+            },
             'mime_type' => $data[$prefix . '_mime'],
             'file_size_bytes' => $data[$prefix . '_size'],
             'uploaded_by_pers_id' => $uploaderId,
@@ -4996,14 +5118,18 @@ class PortalController extends Controller
                 'service_ends_on' => ['nullable', 'date', 'after:service_starts_on'],
             ],
             'CC-CN-04' => [
-                'change_type' => ['required', Rule::in(['RENAME', 'CHANGE_ADMIN', 'CANCEL'])],
-                'current_group_mail' => ['required_if:change_type,RENAME,CANCEL', 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
-                'new_group_mail' => ['required_if:change_type,RENAME', 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
-                'new_admin_first' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:100'],
-                'new_admin_last' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:100'],
-                'new_admin_position' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:200'],
-                'new_admin_email' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'email', 'max:254', 'regex:/@g\.swu\.ac\.th$/i'],
-                'new_admin_phone' => ['required_if:change_type,CHANGE_ADMIN', 'nullable', 'string', 'max:50'],
+                'change_types' => ['required', 'array', 'min:1'],
+                'change_types.*' => ['string', 'distinct', Rule::in(['RENAME', 'CHANGE_ADMIN', 'CANCEL'])],
+                'current_group_mail' => [Rule::requiredIf(fn () => in_array('RENAME', (array) request()->input('change_types', []), true)), 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
+                'new_group_mail' => [Rule::requiredIf(fn () => in_array('RENAME', (array) request()->input('change_types', []), true)), 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
+                'new_admin_buasri_id' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'string', 'max:100'],
+                'new_admin_person_id' => ['nullable', 'integer', 'min:1'],
+                'new_admin_first' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'string', 'max:100'],
+                'new_admin_last' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'string', 'max:100'],
+                'new_admin_position' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'string', 'max:200'],
+                'new_admin_email' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'email', 'max:254', 'regex:/@g\.swu\.ac\.th$/i'],
+                'new_admin_phone' => [Rule::requiredIf(fn () => in_array('CHANGE_ADMIN', (array) request()->input('change_types', []), true)), 'nullable', 'string', 'max:50'],
+                'cancel_group_mail' => [Rule::requiredIf(fn () => in_array('CANCEL', (array) request()->input('change_types', []), true)), 'nullable', 'regex:/^[a-z0-9._-]+$/i', 'max:100'],
                 'reason' => ['required', 'string', 'max:5000'],
             ],
             'CC-CN-05' => [
@@ -5037,6 +5163,7 @@ class PortalController extends Controller
     private function networkValidationMessages(): array
     {
         return [
+            'change_types.required' => 'กรุณาเลือกประเภทการเปลี่ยนแปลงอย่างน้อย 1 ประเภท',
             'list_file.required' => 'กรุณาแนบไฟล์รายการ',
             'list_file.required_if' => 'กรุณาแนบไฟล์เมื่อมีมากกว่า 1 รายการ',
             'list_file.mimes' => 'ไฟล์รายการต้องเป็น XLSX หรือ CSV เท่านั้น',
@@ -5216,12 +5343,9 @@ class PortalController extends Controller
             }
         }
         if ($courseRequest->form_type_code === 'CC-CN-04') {
-            return match ($detail?->change_type) {
-                'RENAME' => 'เปลี่ยนชื่อ Group mail',
-                'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail',
-                'CANCEL' => 'ยกเลิก Group mail',
-                default => (string) $courseRequest->request_title,
-            };
+            $title = $this->groupMailChangeTitle($detail?->change_type);
+
+            return $title !== '' ? $title : (string) $courseRequest->request_title;
         }
 
         return (string) $courseRequest->request_title;
@@ -5244,12 +5368,15 @@ class PortalController extends Controller
                 'service_ends_on' => $data['service_ends_on'] ?? null,
             ],
             'CC-CN-04' => [
-                'change_type' => $data['change_type'],
-                'current_group_mail' => $data['change_type'] === 'CHANGE_ADMIN'
-                    ? null
-                    : strtolower(trim($data['current_group_mail'])),
-                'new_group_mail' => $data['change_type'] === 'RENAME' && filled($data['new_group_mail'] ?? null)
+                'change_type' => implode(',', $changeTypes = $this->groupMailChangeTypes($data['change_types'] ?? $data['change_type'] ?? [])),
+                'current_group_mail' => in_array('RENAME', $changeTypes, true) && filled($data['current_group_mail'] ?? null)
+                    ? strtolower(trim($data['current_group_mail']))
+                    : null,
+                'new_group_mail' => in_array('RENAME', $changeTypes, true) && filled($data['new_group_mail'] ?? null)
                     ? strtolower(trim($data['new_group_mail']))
+                    : null,
+                'cancel_group_mail' => in_array('CANCEL', $changeTypes, true) && filled($data['cancel_group_mail'] ?? null)
+                    ? strtolower(trim($data['cancel_group_mail']))
                     : null,
                 'reason' => trim($data['reason']),
             ],
@@ -5285,14 +5412,38 @@ class PortalController extends Controller
         return match ($formType) {
             'CC-CN-02' => 'ขอบัญชี Internet ID จำนวน '.(int) $data['account_count'].' ราย',
             'CC-CN-03' => strtolower(trim($data['group_mail_local_part'])).'@g.swu.ac.th',
-            'CC-CN-04' => $data['change_type'] === 'CHANGE_ADMIN'
-                ? 'เปลี่ยนผู้ดูแล Group mail'
-                : 'เปลี่ยนแปลง '.strtolower(trim($data['current_group_mail'])).'@g.swu.ac.th',
+            'CC-CN-04' => $this->groupMailChangeTitle($data['change_types'] ?? $data['change_type'] ?? []),
             'CC-CN-05' => $data['item_mode'] === 'BATCH'
                 ? 'ขอ IP Address สำหรับอุปกรณ์ไอทีหลายรายการ'
                 : 'ขอ IP Address สำหรับอุปกรณ์ไอที 1 รายการ',
             'CC-CN-06' => 'ขอ IP Address สำหรับเครื่องแม่ข่าย จำนวน '.(int) $data['item_count'].' รายการ',
         };
+    }
+
+    /** @return list<string> */
+    private function groupMailChangeTypes(mixed $changeTypes): array
+    {
+        $selected = is_array($changeTypes)
+            ? $changeTypes
+            : explode(',', (string) $changeTypes);
+
+        return array_values(array_filter(
+            ['RENAME', 'CHANGE_ADMIN', 'CANCEL'],
+            fn (string $changeType) => in_array($changeType, $selected, true),
+        ));
+    }
+
+    private function groupMailChangeTitle(mixed $changeTypes): string
+    {
+        $labels = [
+            'RENAME' => 'เปลี่ยนชื่อ Group mail',
+            'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail',
+            'CANCEL' => 'ยกเลิก Group mail',
+        ];
+
+        return collect($this->groupMailChangeTypes($changeTypes))
+            ->map(fn (string $changeType) => $labels[$changeType])
+            ->implode(' / ');
     }
 
     private function networkInputDocumentType(string $formType): string
@@ -5320,6 +5471,19 @@ class PortalController extends Controller
         return $formTypeCode . '_' . Str::afterLast($requestNumber, '-') . '.pdf';
     }
 
+    private function networkListDocumentFilename(string $type, string $requestNumber, string $uploadedFilename): string
+    {
+        $templateName = match ($type) {
+            'CN02_ACCOUNT_LIST' => 'รายชื่อผู้ขอบัญชี Internet ID',
+            'CN05_DEVICE_LIST' => 'รายการอุปกรณ์ไอทีที่ขอ IP Address',
+            'CN06_SERVER_LIST' => 'รายการเครื่องคอมพิวเตอร์แม่ข่ายที่ขอ IP Address',
+        };
+        $requestCode = Str::afterLast($requestNumber, '-');
+        $extension = strtolower(pathinfo($uploadedFilename, PATHINFO_EXTENSION));
+
+        return $templateName.' - '.$requestCode.'.'.$extension;
+    }
+
     private function actor(Request $request): array
     {
         $actor = $request->attributes->get('portal.actor', $request->session()->get('portal.actor'));
@@ -5331,8 +5495,7 @@ class PortalController extends Controller
     private function homeRoute(string $role): string
     {
         return match ($role) {
-            'admin' => 'admin.dashboard',
-            'officer' => 'officer.reviews',
+            'admin', 'officer' => 'officer.reviews',
             default => 'requests.index',
         };
     }

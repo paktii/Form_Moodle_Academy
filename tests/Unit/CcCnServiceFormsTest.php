@@ -68,7 +68,7 @@ class CcCnServiceFormsTest extends TestCase
         $this->assertStringContainsString('ดาวน์โหลด Template รายชื่อ', $html);
         $this->assertStringContainsString('กรุณาดาวน์โหลด Template และกรอกข้อมูลรายชื่อให้ครบถ้วนก่อนแนบไฟล์', $html);
         $this->assertStringContainsString('templates/Tamplate-CC-CN-02.xlsx', $html);
-        $this->assertStringContainsString('download="รายชื่อผู้ขอบัญชี-Internet-id.xlsx"', $html);
+        $this->assertStringContainsString('download="รายชื่อผู้ขอบัญชี Internet ID.xlsx"', $html);
         $this->assertStringContainsString('img/icons/file-down.svg', $html);
         $this->assertStringContainsString('class="stepper-upload"', $html);
         $this->assertStringContainsString('data-multi-upload', $html);
@@ -345,6 +345,11 @@ class CcCnServiceFormsTest extends TestCase
             'subunit' => 'ภาควิชาชีววิทยา',
             'item_mode' => 'BATCH',
             'execution_detail' => 'ดำเนินการเรียบร้อยแล้ว',
+            'officer_decision' => 'APPROVED',
+            'officer_name' => 'เจ้าหน้าที่ ทดสอบ',
+            'officer_position' => 'นักวิชาการคอมพิวเตอร์',
+            'officer_reviewed_date' => '4 ธันวาคม 2569',
+            'officer_reviewed_time' => '09:18',
             'document_name' => 'CC-CN-05_000055.pdf',
             'additional_files' => [
                 [
@@ -379,10 +384,16 @@ class CcCnServiceFormsTest extends TestCase
         $this->assertStringContainsString('aria-label="แก้ไขรายละเอียดและไฟล์ผลการดำเนินการ"', $html);
         $this->assertStringContainsString('document-row officer-result-card', $html);
         $this->assertStringContainsString('officer-result-card__item officer-result-card__detail', $html);
+        $this->assertStringContainsString('officer-result-card__item officer-result-card__approval', $html);
+        $this->assertStringContainsString('ได้รับการอนุมัติโดย: เจ้าหน้าที่ ทดสอบ', $html);
+        $this->assertStringContainsString('ตำแหน่ง: นักวิชาการคอมพิวเตอร์', $html);
+        $this->assertStringContainsString('วันที่อนุมัติ: 4 ธันวาคม 2569', $html);
+        $this->assertStringContainsString('เวลาที่อนุมัติ: 09:18 น.', $html);
         $this->assertStringContainsString('officer-result-card__item officer-result-card__file officer-result-file', $html);
         $this->assertStringContainsString('ดาวน์โหลดไฟล์ผลการดำเนินการ', $html);
         $this->assertStringContainsString('officer-result-file', $html);
         $this->assertStringContainsString('ผลจัดสรร-ip.xlsx', substr($html, $resultStart));
+        $this->assertGreaterThan(strpos($html, 'ผลจัดสรร-ip.xlsx', $resultStart), strpos($html, 'ได้รับการอนุมัติโดย:', $resultStart));
         $this->assertStringContainsString('enctype="multipart/form-data"', $html);
         $this->assertStringContainsString('name="result_file"', $html);
         $this->assertStringContainsString('เลือกไฟล์ผลใหม่ (.xlsx หรือ .csv)', $html);
@@ -392,8 +403,14 @@ class CcCnServiceFormsTest extends TestCase
         $this->assertStringContainsString('course-result officer-result-section', $requesterHtml);
         $this->assertStringContainsString('document-row officer-result-card', $requesterHtml);
         $this->assertStringContainsString('officer-result-card__item officer-result-card__detail', $requesterHtml);
+        $this->assertStringContainsString('officer-result-card__item officer-result-card__approval', $requesterHtml);
+        $this->assertStringContainsString('ได้รับการอนุมัติโดย: เจ้าหน้าที่ ทดสอบ', $requesterHtml);
+        $this->assertStringContainsString('ตำแหน่ง: นักวิชาการคอมพิวเตอร์', $requesterHtml);
+        $this->assertStringContainsString('วันที่อนุมัติ: 4 ธันวาคม 2569', $requesterHtml);
+        $this->assertStringContainsString('เวลาที่อนุมัติ: 09:18 น.', $requesterHtml);
         $this->assertStringContainsString('officer-result-card__item officer-result-card__file officer-result-file', $requesterHtml);
         $this->assertStringContainsString('ผลจัดสรร-ip.xlsx', $requesterHtml);
+        $this->assertGreaterThan(strpos($requesterHtml, 'ผลจัดสรร-ip.xlsx'), strpos($requesterHtml, 'ได้รับการอนุมัติโดย:'));
         $this->assertStringContainsString('ดาวน์โหลดไฟล์ผลการดำเนินการ ผลจัดสรร-ip.xlsx', $requesterHtml);
         $this->assertDoesNotMatchRegularExpression('/officer-result-section__heading[^>]*>\s*<h3>\s*<svg/', $requesterHtml);
         $this->assertMatchesRegularExpression('/officer-result-card__detail[^>]*>\s*<svg[^>]*class="[^"]*portal-icon/', $requesterHtml);
@@ -480,6 +497,13 @@ class CcCnServiceFormsTest extends TestCase
         $this->assertMatchesRegularExpression('/name="contact_position"[^>]*value="นักวิชาการคอมพิวเตอร์"[^>]*required/', $html);
         $this->assertStringContainsString('name="contact_email"', $html);
         $this->assertStringContainsString('<h3>ข้อมูลผู้ดูแล (Admin) Group mail</h3>', $html);
+        $this->assertSame(2, substr_count($html, 'data-admin-person-sync-group="group-mail-admin"'));
+        foreach (['first_name', 'last_name'] as $searchField) {
+            $this->assertStringContainsString('data-admin-person-selection-field="'.$searchField.'"', $html);
+            $this->assertStringContainsString('data-admin-person-search-field="'.$searchField.'"', $html);
+        }
+        $this->assertMatchesRegularExpression('/name="group_admin_position"[^>]*readonly/', $html);
+        $this->assertMatchesRegularExpression('/name="group_admin_email"[^>]*readonly/', $html);
         foreach (['group_admin_first', 'group_admin_last', 'group_admin_position', 'group_admin_email', 'group_admin_phone'] as $field) {
             $this->assertMatchesRegularExpression('/name="'.$field.'"[^>]*required/', $html);
         }
@@ -576,22 +600,30 @@ class CcCnServiceFormsTest extends TestCase
         ])->render();
 
         $this->assertStringContainsString('ข้อมูลผู้ประสานงานและคำรับรอง', $stepOne);
-        $this->assertStringContainsString('name="change_type"', $stepOne);
+        $this->assertStringContainsString('name="change_types[]"', $stepOne);
         $this->assertStringContainsString('name="current_group_mail"', $stepOne);
         $this->assertStringContainsString('name="new_group_mail"', $stepOne);
         $this->assertStringContainsString('name="reason"', $stepOne);
         $this->assertStringContainsString('วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก', $stepOne);
         $this->assertMatchesRegularExpression('/fieldset class="radio-fieldset website-three-column-options col-span-full"[^>]*data-group-mail-change-type/', $stepOne);
-        $this->assertSame(3, substr_count($stepOne, 'type="radio" name="change_type"'));
+        $this->assertSame(3, substr_count($stepOne, 'type="checkbox" name="change_types[]"'));
         $this->assertStringNotContainsString('<select id="change_type"', $stepOne);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-current[^>]*hidden/', $stepOne);
+        $this->assertMatchesRegularExpression('/data-group-mail-change-section="RENAME"[^>]*hidden/', $stepOne);
         $this->assertDoesNotMatchRegularExpression('/name="current_group_mail"[^>]*required/', $stepOne);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-rename[^>]*hidden[^>]*>\s*<label[^>]*>.*?name="new_group_mail"/s', $stepOne);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-admin[^>]*hidden/', $stepOne);
+        $this->assertMatchesRegularExpression('/data-group-mail-change-section="CHANGE_ADMIN"[^>]*hidden/', $stepOne);
+        $this->assertMatchesRegularExpression('/data-group-mail-change-section="CANCEL"[^>]*hidden/', $stepOne);
+        $this->assertStringContainsString('name="new_admin_buasri_id"', $stepOne);
+        $this->assertSame(2, substr_count($stepOne, 'data-admin-person-sync-group="new-admin"'));
+        foreach (['first_name', 'last_name'] as $searchField) {
+            $this->assertStringContainsString('data-admin-person-selection-field="'.$searchField.'"', $stepOne);
+            $this->assertStringContainsString('data-admin-person-search-field="'.$searchField.'"', $stepOne);
+        }
+        $this->assertMatchesRegularExpression('/name="new_admin_position"[^>]*readonly/', $stepOne);
+        $this->assertMatchesRegularExpression('/name="new_admin_email"[^>]*readonly/', $stepOne);
         foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $field) {
             $this->assertStringContainsString('name="'.$field.'"', $stepOne);
         }
-        $this->assertMatchesRegularExpression('/form-label form-label--wide col-span-full[^>]*for="reason"/', $stepOne);
+        $this->assertMatchesRegularExpression('/form-label form-label--wide col-span-full group-mail-change-section--divided[^>]*for="reason"/', $stepOne);
         $this->assertStringContainsString('name="additional_documents[]"', $stepOne);
         $this->assertStringNotContainsString('id="finish-dialog"', $stepOne);
 
@@ -627,56 +659,49 @@ class CcCnServiceFormsTest extends TestCase
             'errors' => new ViewErrorBag(),
         ];
 
-        $renameHtml = view('portal.network-form', $baseViewData + [
-            'data' => ['change_type' => 'RENAME', 'new_group_mail' => 'new-name'],
+        $multiHtml = view('portal.network-form', $baseViewData + [
+            'data' => [
+                'change_types' => ['RENAME', 'CHANGE_ADMIN', 'CANCEL'],
+                'current_group_mail' => 'old-name',
+                'new_group_mail' => 'new-name',
+                'cancel_group_mail' => 'cancel-name',
+            ],
         ])->render();
-        $this->assertMatchesRegularExpression('/name="change_type" value="RENAME"[^>]*checked/', $renameHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-rename(?![^>]*hidden)[^>]*>/', $renameHtml);
-        $this->assertDoesNotMatchRegularExpression('/class="[^"]*col-span-full[^"]*"[^>]*data-group-mail-change-(?:current|rename)/', $renameHtml);
-        $this->assertStringContainsString('ชื่อ Group mail ใหม่ (ไม่ต้องใส่ @g.swu.ac.th)', $renameHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-current(?![^>]*hidden)[^>]*>/', $renameHtml);
-        $this->assertMatchesRegularExpression('/name="current_group_mail"[^>]*required/', $renameHtml);
-        $this->assertMatchesRegularExpression('/name="new_group_mail"[^>]*required/', $renameHtml);
-
-        $cancelHtml = view('portal.network-form', $baseViewData + [
-            'data' => ['change_type' => 'CANCEL', 'new_group_mail' => 'stale-name'],
-        ])->render();
-        $this->assertMatchesRegularExpression('/name="change_type" value="CANCEL"[^>]*checked/', $cancelHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-rename[^>]*hidden/', $cancelHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-admin[^>]*hidden/', $cancelHtml);
-        $this->assertMatchesRegularExpression('/class="col-span-full"[^>]*data-group-mail-change-current(?![^>]*hidden)[^>]*>/', $cancelHtml);
-        $this->assertMatchesRegularExpression('/name="current_group_mail"[^>]*required/', $cancelHtml);
-
-        $changeAdminHtml = view('portal.network-form', $baseViewData + [
-            'data' => ['change_type' => 'CHANGE_ADMIN'],
-        ])->render();
-        $this->assertMatchesRegularExpression('/name="change_type" value="CHANGE_ADMIN"[^>]*checked/', $changeAdminHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-current[^>]*hidden/', $changeAdminHtml);
-        $this->assertDoesNotMatchRegularExpression('/name="current_group_mail"[^>]*required/', $changeAdminHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-admin(?![^>]*hidden)[^>]*>/', $changeAdminHtml);
-        $this->assertMatchesRegularExpression('/data-group-mail-change-admin[^>]*>\s*<div>.*?name="new_admin_first".*?<div>.*?name="new_admin_last".*?<div>.*?name="new_admin_email".*?<div>.*?name="new_admin_phone"/s', $changeAdminHtml);
-        foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $field) {
-            $this->assertMatchesRegularExpression('/name="'.$field.'"[^>]*required/', $changeAdminHtml);
+        foreach (['RENAME', 'CHANGE_ADMIN', 'CANCEL'] as $changeType) {
+            $this->assertMatchesRegularExpression('/name="change_types\[\]" value="'.$changeType.'"[^>]*checked/', $multiHtml);
+            $this->assertMatchesRegularExpression('/data-group-mail-change-section="'.$changeType.'"(?![^>]*hidden)[^>]*>/', $multiHtml);
         }
+        $this->assertSame(3, substr_count($multiHtml, 'group-mail-change-section--divided'));
+        $this->assertMatchesRegularExpression('/name="current_group_mail"[^>]*required/', $multiHtml);
+        $this->assertStringContainsString('Group mail เดิม (ไม่ต้องใส่ @g.swu.ac.th)', $multiHtml);
+        $this->assertMatchesRegularExpression('/name="new_group_mail"[^>]*required/', $multiHtml);
+        $this->assertMatchesRegularExpression('/name="cancel_group_mail"[^>]*required/', $multiHtml);
+        foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $field) {
+            $this->assertMatchesRegularExpression('/name="'.$field.'"[^>]*required/', $multiHtml);
+        }
+        $this->assertMatchesRegularExpression('/<div class="col-span-full">.*?name="new_admin_phone"/s', $multiHtml);
 
         $rulesMethod = new \ReflectionMethod(PortalController::class, 'networkDetailRules');
         $rules = $rulesMethod->invoke($controller, 'CC-CN-04', false);
-        foreach (['new_admin_first', 'new_admin_last', 'new_admin_position', 'new_admin_email', 'new_admin_phone'] as $field) {
-            $this->assertContains('required_if:change_type,CHANGE_ADMIN', $rules[$field]);
-        }
-        $this->assertContains('required_if:change_type,RENAME,CANCEL', $rules['current_group_mail']);
+        $this->assertContains('array', $rules['change_types']);
+        $this->assertArrayHasKey('change_types.*', $rules);
+        $this->assertArrayHasKey('cancel_group_mail', $rules);
 
         $payloadMethod = new \ReflectionMethod(PortalController::class, 'networkDetailPayload');
         $payload = $payloadMethod->invoke($controller, 'CC-CN-04', [
-            'change_type' => 'CANCEL',
+            'change_types' => ['CANCEL', 'RENAME', 'CHANGE_ADMIN'],
             'current_group_mail' => 'current-name',
-            'new_group_mail' => 'stale-name',
-            'reason' => 'ยกเลิกการใช้งาน',
+            'new_group_mail' => 'new-name',
+            'cancel_group_mail' => 'cancel-name',
+            'reason' => 'ดำเนินการหลายประเภท',
         ]);
-        $this->assertNull($payload['new_group_mail']);
+        $this->assertSame('RENAME,CHANGE_ADMIN,CANCEL', $payload['change_type']);
+        $this->assertSame('current-name', $payload['current_group_mail']);
+        $this->assertSame('new-name', $payload['new_group_mail']);
+        $this->assertSame('cancel-name', $payload['cancel_group_mail']);
 
         $changeAdminPayload = $payloadMethod->invoke($controller, 'CC-CN-04', [
-            'change_type' => 'CHANGE_ADMIN',
+            'change_types' => ['CHANGE_ADMIN'],
             'current_group_mail' => null,
             'new_group_mail' => null,
             'reason' => 'เปลี่ยนผู้ดูแล',
@@ -684,9 +709,8 @@ class CcCnServiceFormsTest extends TestCase
         $this->assertNull($changeAdminPayload['current_group_mail']);
 
         $titleMethod = new \ReflectionMethod(PortalController::class, 'networkRequestTitle');
-        $this->assertSame('เปลี่ยนผู้ดูแล Group mail', $titleMethod->invoke($controller, 'CC-CN-04', [
-            'change_type' => 'CHANGE_ADMIN',
-            'current_group_mail' => null,
+        $this->assertSame('เปลี่ยนชื่อ Group mail / ยกเลิก Group mail', $titleMethod->invoke($controller, 'CC-CN-04', [
+            'change_types' => ['RENAME', 'CANCEL'],
         ]));
     }
 
@@ -742,7 +766,7 @@ class CcCnServiceFormsTest extends TestCase
         ])->render();
 
         $this->assertStringContainsString('บริการขอเปลี่ยนแปลงการใช้งาน Group mail (g.swu.ac.th)', $html);
-        $this->assertStringContainsString('เปลี่ยนแปลงชื่อ Group mail', $html);
+        $this->assertStringContainsString('เปลี่ยนชื่อ Group mail', $html);
         $this->assertStringContainsString('old-name@g.swu.ac.th', $html);
         $this->assertStringContainsString('new-name@g.swu.ac.th', $html);
         $this->assertStringContainsString('วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก', $html);
@@ -778,6 +802,44 @@ class CcCnServiceFormsTest extends TestCase
             ],
         ])->render();
         $this->assertStringNotContainsString('<span>Group mail ปัจจุบัน</span>', $changeAdminHtml);
+
+        $multiHtml = view('portal.network-group-mail-change-document-pdf', [
+            'record' => [
+                'form_type_code' => 'CC-CN-04',
+                'request_no' => 'SWU-2026-000125',
+                'change_type' => 'RENAME,CHANGE_ADMIN,CANCEL',
+                'current_group_mail' => 'old-name',
+                'new_group_mail' => 'new-name',
+                'cancel_group_mail' => 'cancel-name',
+                'new_admin_name' => 'ผู้ดูแล คนใหม่',
+                'new_admin_position' => 'นักวิชาการคอมพิวเตอร์',
+                'new_admin_email' => 'new-admin@g.swu.ac.th',
+                'new_admin_phone' => '02-649-5000',
+            ],
+        ])->render();
+        $this->assertStringContainsString('เปลี่ยนชื่อ Group mail / เปลี่ยนผู้ดูแล Group mail / ยกเลิก Group mail', $multiHtml);
+        $this->assertStringContainsString('old-name@g.swu.ac.th', $multiHtml);
+        $this->assertStringContainsString('new-name@g.swu.ac.th', $multiHtml);
+        $this->assertStringContainsString('ผู้ดูแล คนใหม่', $multiHtml);
+        $this->assertStringContainsString('cancel-name@g.swu.ac.th', $multiHtml);
+
+        foreach (['dean-review', 'officer-detail'] as $variant) {
+            $multiDetailHtml = view('components.request-data', [
+                'variant' => $variant,
+                'record' => [
+                    'form_type_code' => 'CC-CN-04',
+                    'change_type' => 'RENAME,CHANGE_ADMIN,CANCEL',
+                    'current_group_mail' => 'old-name',
+                    'new_group_mail' => 'new-name',
+                    'cancel_group_mail' => 'cancel-name',
+                ],
+            ])->render();
+            $this->assertMatchesRegularExpression(
+                '/detail-field detail-field--wide[^>]*><dt>Group mail ที่ต้องการยกเลิก<\/dt>/',
+                $multiDetailHtml,
+                "Failed asserting full-width cancellation Group mail for {$variant}.",
+            );
+        }
     }
 
     public function test_group_mail_dates_require_today_or_later_and_an_end_after_the_start(): void
@@ -1076,6 +1138,29 @@ class CcCnServiceFormsTest extends TestCase
                 $exception->errors()['network_list_file'][0],
             );
         }
+    }
+
+    public function test_network_list_filenames_use_their_template_names_and_request_code(): void
+    {
+        $controller = (new ReflectionClass(PortalController::class))->newInstanceWithoutConstructor();
+        $filename = new \ReflectionMethod(PortalController::class, 'networkListDocumentFilename');
+
+        $this->assertSame(
+            'รายชื่อผู้ขอบัญชี Internet ID - AB12CD34.xlsx',
+            $filename->invoke($controller, 'CN02_ACCOUNT_LIST', 'SWU-2026-AB12CD34', 'my-accounts.xlsx'),
+        );
+        $this->assertSame(
+            'รายการอุปกรณ์ไอทีที่ขอ IP Address - AB12CD34.xlsx',
+            $filename->invoke($controller, 'CN05_DEVICE_LIST', 'SWU-2026-AB12CD34', 'renamed.list.XLSX'),
+        );
+        $this->assertSame(
+            'รายการอุปกรณ์ไอทีที่ขอ IP Address - AB12CD34.csv',
+            $filename->invoke($controller, 'CN05_DEVICE_LIST', 'SWU-2026-AB12CD34', 'my-devices.csv'),
+        );
+        $this->assertSame(
+            'รายการเครื่องคอมพิวเตอร์แม่ข่ายที่ขอ IP Address - AB12CD34.csv',
+            $filename->invoke($controller, 'CN06_SERVER_LIST', 'SWU-2026-AB12CD34', 'my-servers.csv'),
+        );
     }
 
     public function test_device_ip_batch_requires_selecting_one_spreadsheet_as_the_device_list(): void

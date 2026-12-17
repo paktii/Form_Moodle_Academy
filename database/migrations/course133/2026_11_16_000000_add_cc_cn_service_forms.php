@@ -76,16 +76,18 @@ BEGIN TRY
     CREATE TABLE [service_portal].[cc_cn_04_request_detail]
     (
         [request_id] bigint NOT NULL,
-        [change_type] varchar(30) NOT NULL,
+        [change_type] varchar(100) NOT NULL,
         [current_group_mail] varchar(100) NULL,
         [new_group_mail] varchar(100) NULL,
+        [cancel_group_mail] varchar(100) NULL,
         [reason] nvarchar(max) NOT NULL,
         [execution_detail] nvarchar(max) NULL,
         [created_at] datetime2 NOT NULL CONSTRAINT [DF_sp_cn04_created] DEFAULT (SYSDATETIME()),
         [updated_at] datetime2 NOT NULL CONSTRAINT [DF_sp_cn04_updated] DEFAULT (SYSDATETIME()),
         CONSTRAINT [PK_sp_cn04_detail] PRIMARY KEY ([request_id]),
-        CONSTRAINT [CK_sp_cn04_change_type] CHECK ([change_type] IN ('RENAME', 'CHANGE_ADMIN', 'CANCEL')),
-        CONSTRAINT [CK_sp_cn04_new_mail] CHECK ([change_type] <> 'RENAME' OR [new_group_mail] IS NOT NULL),
+        CONSTRAINT [CK_sp_cn04_change_type] CHECK ([change_type] IN ('RENAME', 'CHANGE_ADMIN', 'CANCEL', 'RENAME,CHANGE_ADMIN', 'RENAME,CANCEL', 'CHANGE_ADMIN,CANCEL', 'RENAME,CHANGE_ADMIN,CANCEL')),
+        CONSTRAINT [CK_sp_cn04_new_mail] CHECK ([change_type] NOT LIKE '%RENAME%' OR ([current_group_mail] IS NOT NULL AND [new_group_mail] IS NOT NULL)),
+        CONSTRAINT [CK_sp_cn04_cancel_mail] CHECK ([change_type] NOT LIKE '%CANCEL%' OR [cancel_group_mail] IS NOT NULL),
         CONSTRAINT [FK_sp_cn04_request] FOREIGN KEY ([request_id]) REFERENCES [service_portal].[service_request] ([request_id]) ON DELETE CASCADE
     );
 

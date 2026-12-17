@@ -36,9 +36,10 @@ class DiscardPortalDraftWhenLeavingForm
     {
         $role = $request->session()->get('portal.actor.role');
         $tabRole = $request->input('_portal_role');
-        if (config('course-workflow.dev_role_switcher')
-            && is_string($tabRole)
-            && in_array($tabRole, $request->session()->get('portal.available_roles', []), true)) {
+        $availableRoles = $request->session()->get('portal.available_roles', []);
+        if (is_string($tabRole)
+            && is_array($availableRoles)
+            && in_array($tabRole, $availableRoles, true)) {
             $role = $tabRole;
         }
         $isRequester = $role === 'user';

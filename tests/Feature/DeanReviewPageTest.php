@@ -270,7 +270,7 @@ class DeanReviewPageTest extends TestCase
             ])->render();
 
             $this->assertMatchesRegularExpression(
-                '/detail-field detail-field--wide[^>]*><dt>ประเภทการเปลี่ยนแปลง<\/dt>.*?<dt>Group mail<\/dt>.*?<dt>Group mail ใหม่<\/dt>/s',
+                '/detail-field detail-field--wide[^>]*><dt>ประเภทการเปลี่ยนแปลง<\/dt>.*?<dt>Group mail ปัจจุบัน<\/dt>.*?<dt>Group mail ใหม่<\/dt>/s',
                 $html,
             );
         }

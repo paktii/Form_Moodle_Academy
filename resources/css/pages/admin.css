@@ -8,6 +8,17 @@
         padding: 40px 32px 64px;
     }
 
+    .admin-page__heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+    }
+
+    .admin-page__officer-link {
+        flex-shrink: 0;
+    }
+
     .admin-page__heading h2,
     .admin-section__heading h3,
     .admin-form-card h4,
@@ -157,6 +168,11 @@
         margin: 0;
         border-bottom: 1px solid #e4e7ec;
         background: #fff;
+    }
+
+    .admin-form-group.is-expanded {
+        position: relative;
+        z-index: 1;
     }
 
     .admin-form-group:last-child {
@@ -328,6 +344,11 @@
     .admin-responsibility {
         display: grid;
         gap: 12px;
+    }
+
+    .admin-responsibility[data-admin-person-menu-space] {
+        padding-bottom: var(--admin-person-menu-space, 0);
+        transition: padding-bottom 160ms ease;
     }
 
     .admin-responsibility + .admin-responsibility {
@@ -520,6 +541,15 @@
 
         .admin-page__heading h2 {
             font-size: 22px;
+        }
+
+        .admin-page__heading {
+            align-items: stretch;
+            flex-direction: column;
+        }
+
+        .admin-page__officer-link {
+            width: 100%;
         }
 
         .admin-section {

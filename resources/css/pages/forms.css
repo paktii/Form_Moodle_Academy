@@ -665,6 +665,22 @@
         gap: 12px 24px;
     }
 
+    .group-mail-change-sections {
+        display: grid;
+    }
+
+    .group-mail-change-section h3 {
+        margin-bottom: 12px;
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .group-mail-change-section--divided {
+        margin-top: 4px;
+        padding-top: 20px;
+        border-top: 1px solid #e5e7eb;
+    }
+
     .website-contact-change-subheading {
         font-weight: 600;
     }
@@ -689,6 +705,11 @@
         display: grid;
         gap: 16px;
         margin-top: 12px;
+    }
+
+    .emeeting-current-contact[data-admin-person-menu-space] {
+        padding-bottom: var(--admin-person-menu-space, 0);
+        transition: padding-bottom 160ms ease;
     }
 
     .website-certification {

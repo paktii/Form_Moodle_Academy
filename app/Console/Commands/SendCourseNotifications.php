@@ -156,6 +156,7 @@ class SendCourseNotifications extends Command
             'REQUEST_COMPLETED_FORM_HEAD',
             'DEAN_REJECTED',
             'REQUEST_REJECTED',
+            'REQUEST_REJECTED_FORM_HEAD',
             'STUDENT_ROSTER_SUBMITTED',
             'STUDENT_ROSTER_UPDATED',
             'STUDENT_ROSTER_REOPEN_REQUESTED',
@@ -331,9 +332,9 @@ class SendCourseNotifications extends Command
         }
 
         $requestUrl = match ($type) {
-            'OFFICER_REVIEW_REQUIRED', 'COURSE_ID_REQUIRED', 'STUDENT_ROSTER_SUBMITTED', 'STUDENT_ROSTER_UPDATED', 'STUDENT_ROSTER_REOPEN_REQUESTED' => route('officer.show', $request->request_id),
+            'OFFICER_REVIEW_REQUIRED', 'COURSE_ID_REQUIRED', 'STUDENT_ROSTER_SUBMITTED', 'STUDENT_ROSTER_UPDATED', 'STUDENT_ROSTER_REOPEN_REQUESTED' => route('officer.show', ['id' => $request->request_id, '_portal_role' => 'officer']),
             'APPROVAL_REQUIRED' => route('approver.show', $request->request_id),
-            default => route('requests.show', $request->request_id),
+            default => route('requests.show', ['id' => $request->request_id, '_portal_role' => 'user']),
         };
 
         $action = match ($type) {
@@ -372,7 +373,7 @@ class SendCourseNotifications extends Command
     private function workflowTemplateMessage(string $type, CourseRequest $request, NotificationOutbox $notification): array
     {
         $context = $this->workflowEmailContext($request);
-        if (in_array($type, ['REQUEST_COMPLETED_REQUESTER', 'REQUEST_RESULT_UPDATED', 'REQUEST_REJECTED'], true)) {
+        if (in_array($type, ['REQUEST_COMPLETED_REQUESTER', 'REQUEST_RESULT_UPDATED', 'REQUEST_REJECTED', 'REQUEST_REJECTED_FORM_HEAD'], true)) {
             $context['rows'] = $this->normalizeRequesterNetworkItemRows($request, $context['rows']);
         }
         $departmentName = $context['department_name'];
@@ -415,7 +416,7 @@ class SendCourseNotifications extends Command
             $heading = null;
             $greeting = null;
             $intro = 'มีรายการคำร้องใหม่เข้ามา (หัวหน้าส่วนงานอนุมัติแล้ว)';
-            $actionUrl = route('officer.show', $request->request_id);
+            $actionUrl = route('officer.show', ['id' => $request->request_id, '_portal_role' => 'officer']);
             $actionLabel = 'เปิดคำร้อง';
         } elseif (in_array($type, ['REQUEST_COMPLETED_REQUESTER', 'REQUEST_RESULT_UPDATED'], true)) {
             $subject = "[ดำเนินการเรียบร้อย] คำร้อง {$requestLabel} ของ {$departmentName}";
@@ -424,14 +425,23 @@ class SendCourseNotifications extends Command
             $intro = 'สำนักคอมพิวเตอร์ได้ดำเนินการตามคำร้องของท่านเรียบร้อยแล้ว';
             $resultText = $this->executionResultFor($request);
             if ($type === 'REQUEST_COMPLETED_REQUESTER') {
-                $actionUrl = route('requests.show', $request->request_id);
+                $actionUrl = route('requests.show', ['id' => $request->request_id, '_portal_role' => 'user']);
                 $actionLabel = 'ดูคำร้อง';
             }
-        } elseif (in_array($type, ['DEAN_REJECTED', 'REQUEST_REJECTED'], true)) {
+        } elseif (in_array($type, ['DEAN_REJECTED', 'REQUEST_REJECTED', 'REQUEST_REJECTED_FORM_HEAD'], true)) {
             $isDeanRejection = $type === 'DEAN_REJECTED';
-            $subject = ($isDeanRejection ? '[ไม่รับรอง]' : '[ไม่อนุมัติ]')." คำร้อง {$requestLabel} ของ {$departmentName}";
+            $isHeadNotification = $type === 'REQUEST_REJECTED_FORM_HEAD';
+            $subjectPrefix = match (true) {
+                $isDeanRejection => '[ไม่รับรอง]',
+                $isHeadNotification => '[แจ้งเพื่อทราบ] เจ้าหน้าที่ไม่อนุมัติ',
+                default => '[ไม่อนุมัติ]',
+            };
+            $subject = "{$subjectPrefix} คำร้อง {$requestLabel} ของ {$departmentName}";
             $heading = null;
-            $greeting = $this->personNameFor((int) $request->requester_pers_id, 'ผู้ขอรับบริการ');
+            $greeting = $this->personNameFor(
+                (int) ($isHeadNotification ? $notification->recipient_pers_id : $request->requester_pers_id),
+                $isHeadNotification ? 'หัวหน้าผู้รับผิดชอบแบบฟอร์ม' : 'ผู้ขอรับบริการ',
+            );
             $rejectedRequestName = match ($request->form_type_code) {
                 'CC-ITED-01' => 'ขอใช้พื้นที่สำหรับจัดทำเว็บไซต์',
                 'CC-ITED-02' => 'ขอเปลี่ยนแปลงผู้ดูแลเว็บไซต์',
@@ -453,9 +463,11 @@ class SendCourseNotifications extends Command
                 }
                 : null;
             $rejectedScopeSuffix = $rejectedScopeText ? " สำหรับ{$rejectedScopeText}" : '';
-            $intro = $isDeanRejection
-                ? "คณบดี/ผู้อำนวยการ/หัวหน้าส่วนงาน ไม่รับรองคำร้อง {$rejectedRequestName}{$rejectedScopeSuffix}ของท่าน"
-                : "เจ้าหน้าที่ไม่อนุมัติคำร้อง{$rejectedRequestName}{$rejectedScopeSuffix}ของท่าน";
+            $intro = match (true) {
+                $isDeanRejection => "คณบดี/ผู้อำนวยการ/หัวหน้าส่วนงาน ไม่รับรองคำร้อง {$rejectedRequestName}{$rejectedScopeSuffix}ของท่าน",
+                $isHeadNotification => "เจ้าหน้าที่ไม่อนุมัติคำร้อง{$rejectedRequestName}{$rejectedScopeSuffix}ของ {$departmentName}",
+                default => "เจ้าหน้าที่ไม่อนุมัติคำร้อง{$rejectedRequestName}{$rejectedScopeSuffix}ของท่าน",
+            };
             $resultTitle = $isDeanRejection ? 'เหตุผลที่ไม่รับรอง' : 'เหตุผลที่ไม่อนุมัติ';
             $resultTone = 'danger';
             $resultText = $isDeanRejection
@@ -466,7 +478,7 @@ class SendCourseNotifications extends Command
             $heading = null;
             $greeting = $this->personNameFor((int) $request->requester_pers_id, 'ผู้ขอรับบริการ');
             $intro = 'เจ้าหน้าที่รับทราบรายชื่อผู้เรียนสำหรับคำร้องของท่านแล้ว ระบบล็อกการแก้ไขไฟล์รายชื่อผู้เรียนเรียบร้อยแล้ว';
-            $actionUrl = route('requests.show', $request->request_id);
+            $actionUrl = route('requests.show', ['id' => $request->request_id, '_portal_role' => 'user']);
             $actionLabel = 'ดูรายละเอียดคำร้อง';
         } elseif (in_array($type, ['STUDENT_ROSTER_SUBMITTED', 'STUDENT_ROSTER_UPDATED', 'STUDENT_ROSTER_REOPEN_REQUESTED'], true)) {
             $subject = match ($type) {
@@ -481,14 +493,14 @@ class SendCourseNotifications extends Command
                 'STUDENT_ROSTER_UPDATED' => 'ผู้ยื่นคำร้องได้อัปเดตรายชื่อผู้เรียนแล้ว กรุณาตรวจสอบไฟล์รายชื่อผู้เรียนฉบับใหม่',
                 default => 'ผู้ยื่นคำร้องขอแก้ไขรายชื่อผู้เรียน กรุณาพิจารณาเปิดสิทธิ์ให้อัปโหลดรายชื่อผู้เรียนใหม่',
             };
-            $actionUrl = route('officer.show', $request->request_id);
+            $actionUrl = route('officer.show', ['id' => $request->request_id, '_portal_role' => 'officer']);
             $actionLabel = 'เปิดคำร้อง';
         } elseif ($type === 'STUDENT_ROSTER_REOPENED') {
             $subject = "[เปิดสิทธิ์อัปโหลดรายชื่อผู้เรียน] คำร้อง {$requestLabel} ของ {$departmentName}";
             $heading = null;
             $greeting = $this->personNameFor((int) $request->requester_pers_id, 'ผู้ขอรับบริการ');
             $intro = 'เจ้าหน้าที่อนุญาตให้ท่านอัปโหลดรายชื่อผู้เรียนใหม่แล้ว กรุณาเปิดคำร้องเพื่ออัปโหลดไฟล์รายชื่อผู้เรียนฉบับใหม่';
-            $actionUrl = route('requests.show', $request->request_id);
+            $actionUrl = route('requests.show', ['id' => $request->request_id, '_portal_role' => 'user']);
             $actionLabel = 'ดูรายละเอียดคำร้อง';
         } else {
             $subject = "[แจ้งเพื่อทราบ] ดำเนินการคำร้อง {$requestLabel} ของ {$departmentName} เรียบร้อย";
@@ -628,20 +640,26 @@ class SendCourseNotifications extends Command
                 ];
                 $rows['Group mail'] = $groupMail;
             } elseif ($request->form_type_code === 'CC-CN-04') {
-                $changeTypeLabel = match ($detail?->change_type) {
+                $changeTypeLabels = [
                     'RENAME' => 'เปลี่ยนชื่อ Group mail',
                     'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail',
                     'CANCEL' => 'ยกเลิก Group mail',
-                    default => $request->request_title ?: '—',
-                };
-                $rows['ประเภทการเปลี่ยนแปลง'] = $changeTypeLabel;
-                if ($detail?->change_type === 'CHANGE_ADMIN') {
+                ];
+                $changeTypes = collect(explode(',', (string) $detail?->change_type))
+                    ->filter(fn (string $changeType) => array_key_exists($changeType, $changeTypeLabels))
+                    ->values();
+                $rows['ประเภทการเปลี่ยนแปลง'] = $changeTypes->isNotEmpty()
+                    ? $changeTypes->map(fn (string $changeType) => $changeTypeLabels[$changeType])->implode(' / ')
+                    : ($request->request_title ?: '—');
+                if ($changeTypes->contains('RENAME')) {
+                    $rows['Group mail ปัจจุบัน'] = ($detail?->current_group_mail ?: '—').'@g.swu.ac.th';
+                    $rows['Group mail ใหม่'] = ($detail?->new_group_mail ?: '—').'@g.swu.ac.th';
+                }
+                if ($changeTypes->contains('CHANGE_ADMIN')) {
                     $rows['ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่'] = $request->groupMailAdminContact?->full_name ?: '—';
-                } elseif ($detail?->change_type === 'RENAME') {
-                    $rows['Group mail ปัจจุบัน'] = ($detail->current_group_mail ?: '—').'@g.swu.ac.th';
-                    $rows['Group mail ใหม่'] = ($detail->new_group_mail ?: '—').'@g.swu.ac.th';
-                } elseif ($detail?->change_type === 'CANCEL') {
-                    $rows['Group mail'] = ($detail->current_group_mail ?: '—').'@g.swu.ac.th';
+                }
+                if ($changeTypes->contains('CANCEL')) {
+                    $rows['Group mail ที่ต้องการยกเลิก'] = ($detail?->cancel_group_mail ?: $detail?->current_group_mail ?: '—').'@g.swu.ac.th';
                 }
                 $rows['ผู้ประสานงาน'] = $this->contactText($request->networkContact);
             } else {
@@ -758,7 +776,10 @@ class SendCourseNotifications extends Command
 
         if (app()->environment('local', 'uat')) {
             $testRecipients = (array) config('course-workflow.notifications.test_recipients', []);
-            $assignedHeadEmail = $notification->notification_type_code === 'REQUEST_COMPLETED_FORM_HEAD'
+            $assignedHeadEmail = in_array($notification->notification_type_code, [
+                'REQUEST_COMPLETED_FORM_HEAD',
+                'REQUEST_REJECTED_FORM_HEAD',
+            ], true)
                 ? ($testRecipients[(int) $notification->recipient_pers_id] ?? null)
                 : null;
             $requesterEmail = $testRecipients[(int) $request->requester_pers_id] ?? null;

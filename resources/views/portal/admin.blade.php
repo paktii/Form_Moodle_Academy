@@ -1,10 +1,19 @@
 <x-portal-layout title="คำร้องแบบฟอร์มขอรับบริการ" header-context="จัดการผู้รับผิดชอบระบบ" tab-title="System Administration" role="admin" :show-header-logo="true">
+    @php
+        $availableRoles = session('portal.available_roles', []);
+        $canAccessOfficer = is_array($availableRoles) && in_array('officer', $availableRoles, true);
+    @endphp
     <main class="portal-main admin-page">
         <div class="admin-page__heading">
             <div>
                 <h2>จัดการผู้รับผิดชอบระบบ</h2>
                 <p>กำหนดผู้รับรองของส่วนงานและผู้รับผิดชอบแบบฟอร์ม</p>
             </div>
+            @if($canAccessOfficer)
+            <x-portal-button :href="route('officer.reviews', ['_portal_role' => 'officer'])" variant="secondary" class="admin-page__officer-link">
+                กลับหน้าตรวจสอบคำร้อง
+            </x-portal-button>
+            @endif
         </div>
 
         @if($errors->any())
@@ -123,7 +132,7 @@
                     </summary>
 
                     <div class="admin-form-card__body">
-                    <div class="admin-responsibility" data-admin-responsibility="head">
+                    <div class="admin-responsibility" data-admin-responsibility="head" data-admin-person-menu-space>
                         <h5>หัวหน้าผู้รับผิดชอบ</h5>
                         <div class="admin-assignment-list">
                             @forelse($heads as $assignment)
@@ -153,7 +162,7 @@
                         </form>
                     </div>
 
-                    <div class="admin-responsibility" data-admin-responsibility="officer">
+                    <div class="admin-responsibility" data-admin-responsibility="officer" data-admin-person-menu-space>
                         <h5>เจ้าหน้าที่ผู้รับผิดชอบ</h5>
                         <div class="admin-assignment-list">
                             @forelse($officers as $assignment)

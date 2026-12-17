@@ -247,8 +247,7 @@
             overflow-wrap: anywhere;
         }
 
-        .field-error,
-        .login-role-switcher__error {
+        .field-error {
             max-width: 100%;
             font-size: clamp(11px, 3.3vw, 13px) !important;
             overflow-wrap: anywhere;

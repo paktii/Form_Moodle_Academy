@@ -1,11 +1,11 @@
-<x-portal-layout title="คำร้องแบบฟอร์มขอรับบริการ" header-context="รายงานสถิติคำร้อง" tab-title="Request Reports" role="officer" :show-header-logo="true">
+<x-portal-layout title="คำร้องแบบฟอร์มขอรับบริการ" header-context="รายงานสถิติคำร้อง" tab-title="Request Reports" :role="$role" :show-header-logo="true">
     <main class="portal-main report-page">
         <div class="report-page__heading">
             <div>
                 <h2>รายงานสถิติคำร้อง</h2>
                 <p>แสดง{{ $reportSubject }} โดยนับจากวันที่ยื่นคำร้อง</p>
             </div>
-            <x-portal-button :href="route('officer.reviews')" variant="secondary">กลับหน้ารายการคำร้อง</x-portal-button>
+            <x-portal-button :href="route($role === 'admin' ? 'admin.dashboard' : 'officer.reviews')" variant="secondary">{{ $role === 'admin' ? 'กลับหน้าผู้ดูแลระบบ' : 'กลับหน้ารายการคำร้อง' }}</x-portal-button>
         </div>
 
         <form class="portal-card report-filter" method="get" action="{{ route('officer.reports') }}" data-report-filter>
@@ -140,7 +140,24 @@
                         </div>
                         <ul class="report-donut__legend">
                             @foreach($reportRows as $row)
-                            <li><i style="background-color: {{ $row['color'] }}"></i><span><strong>{{ $row['code'] }}</strong><small>{{ $row['name'] }}</small></span><b>{{ number_format($row[$chart['key']]) }}</b></li>
+                            @php($popupId = 'report-departments-'.$chart['key'].'-'.$row['code'])
+                            <li class="report-form-legend">
+                                <button type="button" class="report-form-legend__trigger" data-report-departments="{{ $popupId }}" aria-describedby="{{ $popupId }}" aria-label="{{ $row['code'] }} {{ $chart['title'] }} จำนวน {{ $row[$chart['key']] }} คำร้อง ดูแยกตามคณะ">
+                                    <i style="background-color: {{ $row['color'] }}"></i><span><strong>{{ $row['code'] }}</strong><small>{{ $row['name'] }}</small></span><b>{{ number_format($row[$chart['key']]) }}</b>
+                                </button>
+                                <div id="{{ $popupId }}" class="report-department-popup" popover="manual" role="tooltip" tabindex="0">
+                                    <div class="report-department-popup__heading"><strong>{{ $row['code'] }}</strong><span>{{ $chart['title'] }}</span></div>
+                                    <p>จำนวนคำร้องแยกตามคณะ/หน่วยงาน</p>
+                                    <dl>
+                                        @forelse($row[$chart['key'] === 'year_count' ? 'year_departments' : 'month_departments'] as $department)
+                                        <div><dt>{{ $department['name'] }}</dt><dd>{{ number_format($department['count']) }} คำร้อง</dd></div>
+                                        @empty
+                                        <div><dt>ไม่มีคำร้องในช่วงเวลานี้</dt><dd>0 คำร้อง</dd></div>
+                                        @endforelse
+                                    </dl>
+                                    <div class="report-department-popup__total"><span>รวม</span><b>{{ number_format($row[$chart['key']]) }} คำร้อง</b></div>
+                                </div>
+                            </li>
                             @endforeach
                         </ul>
                     </div>

@@ -19,6 +19,50 @@ use Tests\TestCase;
 
 class SendCourseNotificationsTest extends TestCase
 {
+    public function test_officer_email_links_explicitly_select_the_officer_role(): void
+    {
+        $this->mock(DepartmentDirectory::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('name')->times(4)->with(10)->andReturn('Test department');
+        });
+        $request = new CourseRequest([
+            'request_id' => 18,
+            'form_type_code' => 'CC-CN-06',
+            'target_dept_id' => 10,
+        ]);
+        $request->setRelation('ccCn06Detail', new CcCn06RequestDetail(['item_mode' => 'BATCH', 'item_count' => 2]));
+        $request->setRelation('networkContact', null);
+        $method = new ReflectionMethod(SendCourseNotifications::class, 'workflowTemplateMessage');
+
+        foreach (['OFFICER_REVIEW_REQUIRED', 'STUDENT_ROSTER_SUBMITTED', 'STUDENT_ROSTER_UPDATED', 'STUDENT_ROSTER_REOPEN_REQUESTED'] as $type) {
+            [, $body, $html] = $method->invoke(new SendCourseNotifications, $type, $request, new NotificationOutbox);
+            $url = route('officer.show', ['id' => 18, '_portal_role' => 'officer']);
+            $this->assertStringContainsString($url, $body);
+            $this->assertStringContainsString('href="'.e($url).'"', $html);
+        }
+    }
+
+    public function test_requester_email_links_explicitly_select_the_user_role(): void
+    {
+        $this->mock(DepartmentDirectory::class, function (MockInterface $mock): void {
+            $mock->shouldReceive('name')->times(3)->with(10)->andReturn('Test department');
+        });
+        $request = new CourseRequest([
+            'request_id' => 18,
+            'form_type_code' => 'CC-CN-06',
+            'target_dept_id' => 10,
+        ]);
+        $request->setRelation('ccCn06Detail', new CcCn06RequestDetail(['item_mode' => 'BATCH', 'item_count' => 2]));
+        $request->setRelation('networkContact', null);
+        $method = new ReflectionMethod(SendCourseNotifications::class, 'workflowTemplateMessage');
+
+        foreach (['REQUEST_COMPLETED_REQUESTER', 'STUDENT_ROSTER_ACKNOWLEDGED', 'STUDENT_ROSTER_REOPENED'] as $type) {
+            [, $body, $html] = $method->invoke(new SendCourseNotifications, $type, $request, new NotificationOutbox);
+            $url = route('requests.show', ['id' => 18, '_portal_role' => 'user']);
+            $this->assertStringContainsString($url, $body);
+            $this->assertStringContainsString('href="'.e($url).'"', $html);
+        }
+    }
+
     public function test_retry_delay_increases_exponentially_and_stops_at_the_configured_maximum(): void
     {
         config()->set('course-workflow.notifications.retry_delay_seconds', 30);
@@ -130,20 +174,24 @@ class SendCourseNotificationsTest extends TestCase
             713796 => 'pakteema@g.swu.ac.th',
             701341 => 'suwimon@g.swu.ac.th',
         ]);
-        $notification = new NotificationOutbox;
-        $notification->notification_type_code = 'REQUEST_COMPLETED_FORM_HEAD';
-        $notification->recipient_pers_id = 701341;
-        $notification->recipient_email = 'directory-email@g.swu.ac.th';
         $request = new CourseRequest(['requester_pers_id' => 713796]);
         $method = new ReflectionMethod(SendCourseNotifications::class, 'recipientEmailFor');
 
         foreach (['local', 'uat'] as $environment) {
             $this->app->detectEnvironment(fn () => $environment);
 
-            $this->assertSame(
-                'suwimon@g.swu.ac.th',
-                $method->invoke(new SendCourseNotifications, $notification, $request),
-            );
+            foreach (['REQUEST_COMPLETED_FORM_HEAD', 'REQUEST_REJECTED_FORM_HEAD'] as $notificationType) {
+                $notification = new NotificationOutbox;
+                $notification->notification_type_code = $notificationType;
+                $notification->recipient_pers_id = 701341;
+                $notification->recipient_email = 'directory-email@g.swu.ac.th';
+
+                $this->assertSame(
+                    'suwimon@g.swu.ac.th',
+                    $method->invoke(new SendCourseNotifications, $notification, $request),
+                    "Failed asserting assigned head recipient for {$notificationType} in {$environment}.",
+                );
+            }
         }
     }
 
@@ -371,8 +419,8 @@ class SendCourseNotificationsTest extends TestCase
     public function test_cc_cn_04_emails_label_the_change_type_selected_in_the_form(): void
     {
         $this->mock(DepartmentDirectory::class, function (MockInterface $mock): void {
-            $mock->shouldReceive('name')->times(6)->with(10)->andReturn('คณะพลศึกษา');
-            $mock->shouldReceive('subdepartmentName')->times(6)->with(20)->andReturn('ภาควิชาสันทนาการ');
+            $mock->shouldReceive('name')->times(7)->with(10)->andReturn('คณะพลศึกษา');
+            $mock->shouldReceive('subdepartmentName')->times(7)->with(20)->andReturn('ภาควิชาสันทนาการ');
         });
 
         $contextMethod = new ReflectionMethod(SendCourseNotifications::class, 'workflowEmailContext');
@@ -380,7 +428,7 @@ class SendCourseNotificationsTest extends TestCase
         foreach ([
             'RENAME' => ['เปลี่ยนชื่อ Group mail', 'Group mail ปัจจุบัน', 'old-name@g.swu.ac.th', 'Group mail ใหม่', 'new-name@g.swu.ac.th'],
             'CHANGE_ADMIN' => ['เปลี่ยนผู้ดูแล Group mail', 'ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่', 'ผู้ดูแล Group mail คนใหม่', null, null],
-            'CANCEL' => ['ยกเลิก Group mail', 'Group mail', 'old-name@g.swu.ac.th', null, null],
+            'CANCEL' => ['ยกเลิก Group mail', 'Group mail ที่ต้องการยกเลิก', 'old-name@g.swu.ac.th', null, null],
         ] as $changeType => [$expectedLabel, $detailLabel, $detailValue, $secondDetailLabel, $secondDetailValue]) {
             $request = new CourseRequest([
                 'request_id' => 125,
@@ -394,6 +442,7 @@ class SendCourseNotificationsTest extends TestCase
                 'change_type' => $changeType,
                 'current_group_mail' => $changeType === 'CHANGE_ADMIN' ? null : 'old-name',
                 'new_group_mail' => $changeType === 'RENAME' ? 'new-name' : null,
+                'cancel_group_mail' => $changeType === 'CANCEL' ? 'old-name' : null,
             ]));
             $request->setRelation('networkContact', new RequestContact([
                 'full_name' => 'ผู้ประสานงาน ทดสอบ',
@@ -440,6 +489,29 @@ class SendCourseNotificationsTest extends TestCase
                 $this->assertStringContainsString('ชื่อ-นามสกุล<br>ผู้ดูแล Group mail ใหม่', $html);
             }
         }
+
+        $multiRequest = new CourseRequest([
+            'request_id' => 126,
+            'request_no' => 'SWU-2026-TEST005',
+            'form_type_code' => 'CC-CN-04',
+            'target_dept_id' => 10,
+            'target_subdept_id' => 20,
+        ]);
+        $multiRequest->setRelation('ccCn04Detail', new CcCn04RequestDetail([
+            'change_type' => 'RENAME,CHANGE_ADMIN,CANCEL',
+            'current_group_mail' => 'old-name',
+            'new_group_mail' => 'new-name',
+            'cancel_group_mail' => 'cancel-name',
+        ]));
+        $multiRequest->setRelation('networkContact', new RequestContact(['full_name' => 'ผู้ประสานงาน ทดสอบ']));
+        $multiRequest->setRelation('groupMailAdminContact', new RequestContact(['full_name' => 'ผู้ดูแล Group mail คนใหม่']));
+
+        $multiContext = $contextMethod->invoke(new SendCourseNotifications, $multiRequest);
+        $this->assertSame('เปลี่ยนชื่อ Group mail / เปลี่ยนผู้ดูแล Group mail / ยกเลิก Group mail', $multiContext['rows']['ประเภทการเปลี่ยนแปลง']);
+        $this->assertSame('old-name@g.swu.ac.th', $multiContext['rows']['Group mail ปัจจุบัน']);
+        $this->assertSame('new-name@g.swu.ac.th', $multiContext['rows']['Group mail ใหม่']);
+        $this->assertSame('ผู้ดูแล Group mail คนใหม่', $multiContext['rows']['ชื่อ-นามสกุล ผู้ดูแล Group mail ใหม่']);
+        $this->assertSame('cancel-name@g.swu.ac.th', $multiContext['rows']['Group mail ที่ต้องการยกเลิก']);
     }
 
     public function test_cc_cn_05_emails_display_item_count_as_single_or_multiple(): void

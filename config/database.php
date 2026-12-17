@@ -116,16 +116,16 @@ return [
 
         'course133' => [
             'driver' => 'sqlsrv',
-            'host' => env('DB_133_HOST', '10.1.105.133'),
-            'port' => env('DB_133_PORT', '1433'),
-            'database' => env('DB_133_DATABASE', 'academy_db1447'),
-            'username' => env('DB_133_USERNAME'),
-            'password' => env('DB_133_PASSWORD'),
+            'host' => env('DB_EFORM_HOST', '10.1.105.111'),
+            'port' => env('DB_EFORM_PORT', '1433'),
+            'database' => env('DB_EFORM_DATABASE', 'eformcc_db'),
+            'username' => env('DB_EFORM_USERNAME'),
+            'password' => env('DB_EFORM_PASSWORD'),
             'charset' => 'utf8',
             'prefix' => '',
             'prefix_indexes' => true,
-            'encrypt' => env('DB_133_ENCRYPT', 'no'),
-            'trust_server_certificate' => env('DB_133_TRUST_SERVER_CERTIFICATE', 'true'),
+            'encrypt' => env('DB_EFORM_ENCRYPT', 'no'),
+            'trust_server_certificate' => env('DB_EFORM_TRUST_SERVER_CERTIFICATE', 'true'),
         ],
 
     ],

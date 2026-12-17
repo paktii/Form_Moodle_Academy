@@ -514,6 +514,7 @@ VALUES
     ('DEAN_REJECTED', N'แจ้งผู้ยื่นเมื่อผู้รับรองไม่รับรอง', 'dean-rejected'),
     ('OFFICER_REVIEW_REQUIRED', N'แจ้งเจ้าหน้าที่ให้ดำเนินการ', 'officer-review-required'),
     ('REQUEST_REJECTED', N'แจ้งผู้ยื่นเมื่อเจ้าหน้าที่ไม่อนุมัติ', 'request-rejected'),
+    ('REQUEST_REJECTED_FORM_HEAD', N'แจ้งหัวหน้าผู้รับผิดชอบแบบฟอร์มเมื่อเจ้าหน้าที่ไม่อนุมัติ', 'request-rejected-form-head'),
     ('REQUEST_COMPLETED_REQUESTER', N'แจ้งผู้ยื่นเมื่อดำเนินการเสร็จ', 'request-completed-requester'),
     ('REQUEST_COMPLETED_FORM_HEAD', N'แจ้งหัวหน้าผู้รับผิดชอบแบบฟอร์มเมื่อดำเนินการเสร็จ', 'request-completed-form-head'),
     ('REQUEST_COMPLETED_APPROVER', N'แจ้ง Approver เพื่อรับทราบเมื่อดำเนินการเสร็จ', 'request-completed-approver');

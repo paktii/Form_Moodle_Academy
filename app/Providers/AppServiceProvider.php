@@ -26,7 +26,9 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('portal-login', function (Request $request): Limit {
             $buasriId = Str::lower(Str::before(trim((string) $request->input('buasri_id')), '@'));
 
-            return Limit::perMinute(5)->by($buasriId.'|'.$request->ip());
+            return filled($buasriId)
+                ? Limit::perMinute(5)->by('buasri|'.$buasriId.'|'.$request->ip())
+                : Limit::perMinute(10)->by('google|'.$request->ip());
         });
     }
 }

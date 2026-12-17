@@ -4,11 +4,25 @@ $actor = request()->attributes->get('portal.actor', session('portal.actor', conf
 $name = $actor['name'] ?? 'ผู้ใช้งาน';
 $roleLabel = $actor['label'] ?? '';
 $buasriId = $actor['buasri_id'] ?? '';
+$availableRoles = session('portal.available_roles', []);
+$availableRoles = is_array($availableRoles) ? $availableRoles : [];
+$canAccessUser = in_array('user', $availableRoles, true);
+$canAccessOfficer = in_array('officer', $availableRoles, true);
+$canAccessAdmin = ($actor['role'] ?? null) === 'admin' || in_array('admin', $availableRoles, true);
+$adminUrl = route('admin.dashboard',
+    ($actor['role'] ?? null) !== 'admin' && in_array('admin', $availableRoles, true)
+        ? ['_portal_role' => 'admin']
+        : []
+);
+$requesterUrl = route('requests.index', ['_portal_role' => 'user']);
 $homeUrl = match ($role) {
-    'admin' => route('admin.dashboard'),
+    'admin' => $canAccessOfficer
+        ? route('officer.reviews', ['_portal_role' => 'officer'])
+        : route('admin.dashboard'),
     'officer' => route('officer.reviews'),
     default => null,
 };
+$homeLabel = $role === 'admin' && $canAccessOfficer ? 'กลับหน้า Officer' : 'กลับหน้าหลัก';
 @endphp
 <header @class([
     'requester-page-header',
@@ -23,7 +37,7 @@ $homeUrl = match ($role) {
     @endif
     @if($showLogo)
     @if($homeUrl)
-    <a href="{{ $homeUrl }}" class="requester-page-header__home-logo" aria-label="กลับหน้าหลัก">
+    <a href="{{ $homeUrl }}" class="requester-page-header__home-logo" aria-label="{{ $homeLabel }}">
         <img src="{{ asset('img/logo.png') }}" alt="มหาวิทยาลัยศรีนครินทรวิโรฒ" class="requester-page-header__logo">
     </a>
     @else
@@ -51,6 +65,16 @@ $homeUrl = match ($role) {
                 <span><span class="portal-user__name">{{ $name }} ({{ $roleLabel }})</span><span class="portal-user__id">{{ $buasriId }}</span></span>
                 <span class="portal-avatar"><x-portal-icon name="user" /></span>
             </div>
+            @if($canAccessUser)
+            <a href="{{ $requesterUrl }}" class="portal-header__requester-btn" data-requester-dashboard-link aria-label="ไปหน้าคำร้องของฉัน" title="ไปหน้าคำร้องของฉัน">
+                <x-portal-icon name="file-plus-corner" />
+            </a>
+            @endif
+            @if($canAccessAdmin)
+            <a href="{{ $adminUrl }}" class="portal-header__admin-btn" data-admin-dashboard-link aria-label="ไปหน้า Admin" title="ไปหน้า Admin">
+                <x-portal-icon name="shield-user" />
+            </a>
+            @endif
             <button type="button" class="portal-header__logout-btn" data-open-dialog="logout-dialog" aria-label="ออกจากระบบ" title="ออกจากระบบ">
                 <x-portal-icon name="log-out" />
             </button>

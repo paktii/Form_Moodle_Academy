@@ -19,11 +19,23 @@ class EnsurePortalRole
             return redirect()->guest(route('login'));
         }
 
-        if (config('course-workflow.dev_role_switcher')) {
+        $availableRoles = $request->session()->get('portal.available_roles', []);
+        $availableRoles = is_array($availableRoles) ? $availableRoles : [];
+        if (count($availableRoles) > 1) {
             $request->attributes->set('portal.tab_role_enabled', true);
         }
 
         $tabRole = $this->tabRole($request);
+        if ($tabRole === null) {
+            $detailRole = match (true) {
+                $request->routeIs('requests.show') => 'user',
+                $request->routeIs('officer.show') => 'officer',
+                default => null,
+            };
+            if ($detailRole !== null && in_array($detailRole, $availableRoles, true)) {
+                $tabRole = $detailRole;
+            }
+        }
         if ($tabRole !== null) {
             $actor['role'] = $tabRole;
             $actor['label'] = match ($tabRole) {
@@ -50,17 +62,14 @@ class EnsurePortalRole
 
     private function tabRole(Request $request): ?string
     {
-        if (! config('course-workflow.dev_role_switcher')) {
-            return null;
-        }
-
         $role = $request->input(self::TAB_ROLE_PARAMETER);
         if ($role === null) {
             return null;
         }
 
         abort_unless(is_string($role), 403);
-        abort_unless(in_array($role, $request->session()->get('portal.available_roles', []), true), 403);
+        $availableRoles = $request->session()->get('portal.available_roles', []);
+        abort_unless(is_array($availableRoles) && in_array($role, $availableRoles, true), 403);
 
         return $role;
     }

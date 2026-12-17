@@ -82,39 +82,88 @@
                         <x-portal-field name="service_starts_on" label="วันที่เริ่มใช้งาน" type="date" :value="$value('service_starts_on')" :required="true" :min="$minimumServiceStart" data-network-start-date />
                         <x-portal-field name="service_ends_on" label="วันที่สิ้นสุด (ถ้ามี)" type="date" :value="$value('service_ends_on')" :min="$minimumServiceEnd" data-network-end-date />
                     @elseif($formType === 'CC-CN-04')
+                        @php
+                            $rawChangeTypes = $value('change_types', $value('change_type', []));
+                            $selectedChangeTypes = collect(is_array($rawChangeTypes) ? $rawChangeTypes : explode(',', (string) $rawChangeTypes))
+                                ->filter(fn ($changeType) => in_array($changeType, ['RENAME', 'CHANGE_ADMIN', 'CANCEL'], true))
+                                ->values()
+                                ->all();
+                        @endphp
                         <fieldset class="radio-fieldset website-three-column-options col-span-full" data-group-mail-change-type>
                             <legend>ประเภทการเปลี่ยนแปลง <span class="required-indicator" aria-hidden="true">*</span></legend>
                             <div class="radio-options">
                                 @foreach(['RENAME' => 'เปลี่ยนชื่อ Group mail', 'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail', 'CANCEL' => 'ยกเลิก Group mail'] as $changeType => $changeLabel)
-                                <label><input type="radio" name="change_type" value="{{ $changeType }}" @checked($value('change_type') === $changeType) required>{{ $changeLabel }}</label>
+                                <label><input type="checkbox" name="change_types[]" value="{{ $changeType }}" @checked(in_array($changeType, $selectedChangeTypes, true))>{{ $changeLabel }}</label>
                                 @endforeach
                             </div>
-                            @error('change_type')<span class="field-error">{{ $message }}</span>@enderror
+                            @error('change_types')<span class="field-error">{{ $message }}</span>@enderror
                         </fieldset>
-                        <div @class(['col-span-full' => $value('change_type') !== 'RENAME']) data-group-mail-change-current @if(!in_array($value('change_type'), ['RENAME', 'CANCEL'], true)) hidden @endif>
-                            <x-portal-field name="current_group_mail" label="Group mail (ไม่ต้องใส่ @g.swu.ac.th)" :value="$value('current_group_mail')" :required="in_array($value('change_type'), ['RENAME', 'CANCEL'], true)" />
+                        <div class="group-mail-change-sections col-span-full">
+                            <section class="group-mail-change-section" data-group-mail-change-section="RENAME" @if(!in_array('RENAME', $selectedChangeTypes, true)) hidden @endif>
+                                <h3>เปลี่ยนชื่อ Group mail</h3>
+                                <div class="form-grid">
+                                    <div>
+                                        <x-portal-field name="current_group_mail" label="Group mail เดิม (ไม่ต้องใส่ @g.swu.ac.th)" :value="$value('current_group_mail')" :required="in_array('RENAME', $selectedChangeTypes, true)" />
+                                    </div>
+                                    <div>
+                                        <x-portal-field name="new_group_mail" label="ชื่อ Group mail ใหม่ (ไม่ต้องใส่ @g.swu.ac.th)" :value="$value('new_group_mail')" :required="in_array('RENAME', $selectedChangeTypes, true)" />
+                                    </div>
+                                </div>
+                            </section>
+                            <section @class(['group-mail-change-section', 'group-mail-change-section--divided' => in_array('RENAME', $selectedChangeTypes, true)]) data-group-mail-change-section="CHANGE_ADMIN" @if(!in_array('CHANGE_ADMIN', $selectedChangeTypes, true)) hidden @endif>
+                                <h3>เปลี่ยนผู้ดูแล Group mail</h3>
+                                <div class="form-grid">
+                                    <div>
+                                        <x-admin-person-search
+                                            name="new_admin_buasri_id"
+                                            search-name="new_admin_first"
+                                            id="field-new-admin-first"
+                                            label="ชื่อ"
+                                            placeholder="พิมพ์ค้นหาชื่อ"
+                                            :search-url="route('requests.personnel.search')"
+                                            :value="$value('new_admin_buasri_id')"
+                                            :search-value="$value('new_admin_first')"
+                                            selection-field="first_name"
+                                            search-field="first_name"
+                                            sync-group="new-admin"
+                                            fill-prefix="new_admin"
+                                            :required="in_array('CHANGE_ADMIN', $selectedChangeTypes, true)"
+                                        />
+                                    </div>
+                                    <div>
+                                        <x-admin-person-search
+                                            name="new_admin_buasri_id"
+                                            search-name="new_admin_last"
+                                            id="field-new-admin-last"
+                                            label="นามสกุล"
+                                            placeholder="พิมพ์ค้นหานามสกุล"
+                                            :search-url="route('requests.personnel.search')"
+                                            :search-value="$value('new_admin_last')"
+                                            selection-field="last_name"
+                                            search-field="last_name"
+                                            sync-group="new-admin"
+                                            fill-prefix="new_admin"
+                                            :stores-value="false"
+                                            :required="in_array('CHANGE_ADMIN', $selectedChangeTypes, true)"
+                                        />
+                                    </div>
+                                    <div>
+                                        <x-portal-field name="new_admin_position" label="ตำแหน่ง" :value="$value('new_admin_position')" :required="in_array('CHANGE_ADMIN', $selectedChangeTypes, true)" readonly />
+                                    </div>
+                                    <div>
+                                        <x-portal-field name="new_admin_email" label="E-mail" type="email" :value="$value('new_admin_email')" :required="in_array('CHANGE_ADMIN', $selectedChangeTypes, true)" readonly />
+                                    </div>
+                                    <div class="col-span-full">
+                                        <x-portal-field name="new_admin_phone" label="โทรศัพท์" type="tel" :value="$value('new_admin_phone')" placeholder="เช่น 02-649-5000 ต่อ 15044" :required="in_array('CHANGE_ADMIN', $selectedChangeTypes, true)" />
+                                    </div>
+                                </div>
+                            </section>
+                            <section @class(['group-mail-change-section', 'group-mail-change-section--divided' => in_array('RENAME', $selectedChangeTypes, true) || in_array('CHANGE_ADMIN', $selectedChangeTypes, true)]) data-group-mail-change-section="CANCEL" @if(!in_array('CANCEL', $selectedChangeTypes, true)) hidden @endif>
+                                <h3>ยกเลิก Group mail</h3>
+                                <x-portal-field name="cancel_group_mail" label="Group mail ที่ต้องการยกเลิก (ไม่ต้องใส่ @g.swu.ac.th)" :value="$value('cancel_group_mail', in_array('CANCEL', $selectedChangeTypes, true) && !in_array('RENAME', $selectedChangeTypes, true) ? $value('current_group_mail') : '')" :required="in_array('CANCEL', $selectedChangeTypes, true)" />
+                            </section>
                         </div>
-                        <div data-group-mail-change-rename @if($value('change_type') !== 'RENAME') hidden @endif>
-                            <x-portal-field name="new_group_mail" label="ชื่อ Group mail ใหม่ (ไม่ต้องใส่ @g.swu.ac.th)" :value="$value('new_group_mail')" :required="$value('change_type') === 'RENAME'" />
-                        </div>
-                        <div class="col-span-full form-grid" data-group-mail-change-admin @if($value('change_type') !== 'CHANGE_ADMIN') hidden @endif>
-                            <div>
-                                <x-portal-field name="new_admin_first" label="ชื่อ" :value="$value('new_admin_first')" :required="$value('change_type') === 'CHANGE_ADMIN'" />
-                            </div>
-                            <div>
-                                <x-portal-field name="new_admin_last" label="นามสกุล" :value="$value('new_admin_last')" :required="$value('change_type') === 'CHANGE_ADMIN'" />
-                            </div>
-                            <div>
-                                <x-portal-field name="new_admin_position" label="ตำแหน่ง" :value="$value('new_admin_position')" :required="$value('change_type') === 'CHANGE_ADMIN'" />
-                            </div>
-                            <div>
-                                <x-portal-field name="new_admin_email" label="E-mail" type="email" :value="$value('new_admin_email')" placeholder="เช่น example@g.swu.ac.th" :required="$value('change_type') === 'CHANGE_ADMIN'" />
-                            </div>
-                            <div>
-                                <x-portal-field name="new_admin_phone" label="โทรศัพท์" type="tel" :value="$value('new_admin_phone')" placeholder="เช่น 02-649-5000 ต่อ 15044" :required="$value('change_type') === 'CHANGE_ADMIN'" />
-                            </div>
-                        </div>
-                        <label class="form-label form-label--wide col-span-full" for="reason">วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก <span class="required-indicator" aria-hidden="true">*</span>
+                        <label class="form-label form-label--wide col-span-full group-mail-change-section--divided" for="reason">วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก <span class="required-indicator" aria-hidden="true">*</span>
                             <textarea id="reason" name="reason" class="form-field form-field--textarea @error('reason') form-field--error @enderror" rows="4" maxlength="5000" placeholder="ระบุวัตถุประสงค์หรือเหตุผล" required>{{ $value('reason') }}</textarea>
                             @error('reason')<span class="field-error">{{ $message }}</span>@enderror
                         </label>
@@ -245,12 +294,40 @@
                             </x-portal-button>
                         </div>
                         <div class="form-grid">
-                            <x-portal-field name="group_admin_first" label="ชื่อผู้ดูแล (Admin) Group mail" :value="$value('group_admin_first')" placeholder="ระบุชื่อ" :required="true" />
-                            <x-portal-field name="group_admin_last" label="นามสกุลผู้ดูแล (Admin) Group mail" :value="$value('group_admin_last')" placeholder="ระบุนามสกุล" :required="true" />
+                            <x-admin-person-search
+                                name="group_admin_buasri_id"
+                                search-name="group_admin_first"
+                                id="field-group-admin-first"
+                                label="ชื่อผู้ดูแล (Admin) Group mail"
+                                placeholder="พิมพ์ค้นหาชื่อ"
+                                :search-url="route('requests.personnel.search')"
+                                :value="$value('group_admin_buasri_id')"
+                                :search-value="$value('group_admin_first')"
+                                selection-field="first_name"
+                                search-field="first_name"
+                                sync-group="group-mail-admin"
+                                fill-prefix="group_admin"
+                                :required="true"
+                            />
+                            <x-admin-person-search
+                                name="group_admin_buasri_id"
+                                search-name="group_admin_last"
+                                id="field-group-admin-last"
+                                label="นามสกุลผู้ดูแล (Admin) Group mail"
+                                placeholder="พิมพ์ค้นหานามสกุล"
+                                :search-url="route('requests.personnel.search')"
+                                :search-value="$value('group_admin_last')"
+                                selection-field="last_name"
+                                search-field="last_name"
+                                sync-group="group-mail-admin"
+                                fill-prefix="group_admin"
+                                :stores-value="false"
+                                :required="true"
+                            />
                         </div>
-                        <x-portal-field name="group_admin_position" label="ตำแหน่งผู้ดูแล (Admin) Group mail" :value="$value('group_admin_position')" placeholder="ระบุตำแหน่ง" :required="true" />
+                        <x-portal-field name="group_admin_position" label="ตำแหน่งผู้ดูแล (Admin) Group mail" :value="$value('group_admin_position')" :required="true" readonly />
                         <div class="form-grid">
-                            <x-portal-field name="group_admin_email" label="E-mail ผู้ดูแล (Admin) Group mail" type="email" :value="$value('group_admin_email')" placeholder="เช่น example@g.swu.ac.th" :required="true" />
+                            <x-portal-field name="group_admin_email" label="E-mail ผู้ดูแล (Admin) Group mail" type="email" :value="$value('group_admin_email')" :required="true" readonly />
                             <x-portal-field name="group_admin_phone" label="โทรศัพท์ผู้ดูแล (Admin) Group mail" type="tel" :value="$value('group_admin_phone')" placeholder="เช่น 02-649-5000 ต่อ 15044" :required="true" />
                         </div>
                         @endif
@@ -331,8 +408,9 @@
                 roster-field-name="network_list_file"
                 :roster-label="$formType === 'CC-CN-05' ? 'ใช้เป็นไฟล์รายการอุปกรณ์' : 'ใช้เป็นไฟล์รายชื่อผู้ขอบัญชี'"
                 :template-download-url="$formType === 'CC-CN-05' ? asset('templates/รายการอุปกรณ์ไอทีที่ขอ IP Address.xlsx') : asset('templates/Tamplate-CC-CN-02.xlsx')"
-                :template-download-filename="$formType === 'CC-CN-05' ? 'รายการอุปกรณ์ไอทีที่ขอ IP Address.xlsx' : 'รายชื่อผู้ขอบัญชี-Internet-id.xlsx'"
+                :template-download-filename="$formType === 'CC-CN-05' ? 'รายการอุปกรณ์ไอทีที่ขอ IP Address.xlsx' : 'รายชื่อผู้ขอบัญชี Internet ID.xlsx'"
                 :template-instruction="$formType === 'CC-CN-05' ? 'กรุณาดาวน์โหลด Template และกรอกข้อมูลรายการอุปกรณ์ให้ครบถ้วนก่อนแนบไฟล์' : 'กรุณาดาวน์โหลด Template และกรอกข้อมูลรายชื่อให้ครบถ้วนก่อนแนบไฟล์'"
+                template-instruction-note="โดยห้ามแก้ไขหัวตารางหรือโครงสร้างของ Template"
                 :template-aria-label="$formType === 'CC-CN-05' ? 'ดาวน์โหลด Template รายการอุปกรณ์' : 'ดาวน์โหลด Template รายชื่อ'"
                 :template-download-label="$formType === 'CC-CN-05' ? 'ดาวน์โหลด Template รายการอุปกรณ์' : 'ดาวน์โหลด Template รายชื่อ'"
                 :template-description="$formType === 'CC-CN-05' ? 'สำหรับกรอกข้อมูลอุปกรณ์เพื่อขอ IP Address' : 'สำหรับกรอกข้อมูลรายชื่อผู้ขอบัญชี Internet ID'"
@@ -351,6 +429,7 @@
                 :template-download-url="asset('templates/รายการเครื่องคอมพิวเตอร์แม่ข่ายที่ขอ IP Address.xlsx')"
                 template-download-filename="รายการเครื่องคอมพิวเตอร์แม่ข่ายที่ขอ IP Address.xlsx"
                 template-instruction="กรุณาดาวน์โหลด Template และกรอกข้อมูลให้ครบถ้วนก่อนแนบไฟล์"
+                template-instruction-note="โดยห้ามแก้ไขหัวตารางหรือโครงสร้างของ Template"
                 template-aria-label="ดาวน์โหลด Template รายการเครื่องแม่ข่าย"
                 template-download-label="ดาวน์โหลด Template"
                 template-download-label-suffix="รายการเครื่องแม่ข่าย"

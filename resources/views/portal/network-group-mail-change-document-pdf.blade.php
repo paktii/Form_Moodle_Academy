@@ -18,7 +18,10 @@
         return $parsed->translatedFormat('j F').' '.($parsed->year + 543);
     };
     $contactName = $text('contact_name', trim($text('contact_first').' '.$text('contact_last')));
-    $changeType = $text('change_type');
+    $changeLabels = ['RENAME' => 'เปลี่ยนชื่อ Group mail', 'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail', 'CANCEL' => 'ยกเลิก Group mail'];
+    $changeTypes = collect(explode(',', $text('change_type')))
+        ->filter(fn ($changeType) => array_key_exists($changeType, $changeLabels))
+        ->values();
     $deanApproved = ($record['dean_decision'] ?? null) === 'APPROVED';
     $officerPassed = ($record['officer_decision'] ?? null) === 'APPROVED';
     $officerRejected = ($record['officer_decision'] ?? null) === 'REJECTED';
@@ -42,16 +45,20 @@
 
     <section class="account-fields">
         <div class="account-field"><span>ชื่อส่วนงาน</span><b>{{ collect([$record['unit'] ?? null, $record['subunit'] ?? null])->filter()->implode(' / ') }}</b></div>
-        <div class="account-field"><span>ประเภทการเปลี่ยนแปลง</span><b>{{ ['RENAME' => 'เปลี่ยนแปลงชื่อ Group mail', 'CHANGE_ADMIN' => 'เปลี่ยนผู้ดูแล Group mail', 'CANCEL' => 'ยกเลิก Group mail'][$changeType] ?? $changeType }}</b></div>
-        @if($changeType !== 'CHANGE_ADMIN')
+        <div class="account-field"><span>ประเภทการเปลี่ยนแปลง</span><b>{{ $changeTypes->map(fn ($changeType) => $changeLabels[$changeType])->implode(' / ') }}</b></div>
+        @if($changeTypes->contains('RENAME'))
             <div class="account-field"><span>Group mail ปัจจุบัน</span><b>{{ $text('current_group_mail') }}@g.swu.ac.th</b></div>
-        @endif
-        @if($changeType === 'RENAME')
             <div class="account-field"><span>ชื่อ Group mail ใหม่</span><b>{{ $text('new_group_mail') }}@g.swu.ac.th</b></div>
         @endif
-        <div class="account-field"><span>ผู้ดูแล (Admin) Group mail</span><b>{{ $contactName }}</b></div>
-        <div class="account-field"><span>E-mail</span><b>{{ $text('contact_email') }}</b></div>
-        <div class="account-field"><span>โทรศัพท์</span><b>{{ $text('contact_phone') }}</b></div>
+        @if($changeTypes->contains('CHANGE_ADMIN'))
+            <div class="account-field"><span>ผู้ดูแล (Admin) Group mail คนใหม่</span><b>{{ $text('new_admin_name') }}</b></div>
+            <div class="account-field"><span>ตำแหน่ง</span><b>{{ $text('new_admin_position') }}</b></div>
+            <div class="account-field"><span>E-mail</span><b>{{ $text('new_admin_email') }}</b></div>
+            <div class="account-field"><span>โทรศัพท์</span><b>{{ $text('new_admin_phone') }}</b></div>
+        @endif
+        @if($changeTypes->contains('CANCEL'))
+            <div class="account-field"><span>Group mail ที่ต้องการยกเลิก</span><b>{{ $text('cancel_group_mail', $text('current_group_mail')) }}@g.swu.ac.th</b></div>
+        @endif
         <div class="account-field account-field--multiline"><span>วัตถุประสงค์การเปลี่ยนแปลง/ยกเลิก</span><b>{{ $text('change_purpose', $text('reason')) }}</b></div>
     </section>
 
